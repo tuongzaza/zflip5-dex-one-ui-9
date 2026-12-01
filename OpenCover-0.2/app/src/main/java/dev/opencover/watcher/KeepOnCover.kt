@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.Display
 import dev.opencover.COVER_DISPLAY
 import dev.opencover.apps.AppLauncher
+import dev.opencover.apps.CoverLauncherPrefs
 import dev.opencover.mirror.MirrorService
 import dev.opencover.quick.ShizukuShell
 
@@ -38,7 +39,7 @@ object KeepOnCover {
 
     /** A window came up. Returns true if it was handled here. */
     fun onWindow(service: AccessibilityService, displayId: Int, pkg: String, cls: String): Boolean {
-        if (!enabled(service) || !folded(service)) return false
+        if (CoverLauncherPrefs.standalone(service) || !enabled(service) || !folded(service)) return false
         if (service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return false
         if (displayId != Display.DEFAULT_DISPLAY || pkg in SKIP || pkg == service.packageName) return false
         if (listOf("dialog", "popup", "bottomsheet", "menu").any { cls.contains(it, ignoreCase = true) }) return false

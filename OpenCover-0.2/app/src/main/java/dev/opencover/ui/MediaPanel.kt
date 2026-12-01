@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -28,6 +29,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -38,6 +40,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,6 +76,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,10 +120,18 @@ fun MediaPanel() {
     var chosen by remember { mutableStateOf<String?>(null) }
     // A stopped choice falls back to the default player.
     val p = players.find { it.id == chosen } ?: defaultPlayer(players)
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    val shape = RoundedCornerShape(21.dp)
+    Box(
+        Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+            .clip(shape).background(CoverSurface).border(1.dp, CoverStroke, shape),
+        contentAlignment = Alignment.Center,
+    ) {
         when {
-            !hasAccess -> Text("Turn on Notification access in Setup", color = Color.Gray)
-            p == null -> Text("Nothing playing", color = Color.Gray)
+            !hasAccess -> Text("Bật quyền truy cập thông báo để điều khiển phát nhạc", color = CoverMuted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+            p == null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Filled.MusicNote, null, tint = CoverAccent, modifier = Modifier.size(32.dp))
+                Text("Chưa phát nội dung", color = CoverMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            }
             else -> {
                 val onPick: (String) -> Unit = { id ->
                     chosen = id
@@ -287,6 +305,16 @@ private fun PlayerView(p: Player, players: List<Player>, graded: Boolean, onPick
             }
         }
 
+        Row(
+            Modifier.align(Alignment.Center).background(CoverSurface, CircleShape).border(1.dp, CoverStroke, CircleShape)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(Glyph.PREV, Color.White, enabled = p.canSkipPrev) { controls?.skipToPrevious() }
+            IconButton(if (p.playing) Glyph.PAUSE else Glyph.PLAY, CoverAccent, onClick = ::playPause)
+            IconButton(Glyph.NEXT, Color.White, enabled = p.canSkipNext) { controls?.skipToNext() }
+        }
+
         // Left edge: seek (top = start). Glides on a switch; one seek on release.
         val progress by animateFloatAsState(if (p.durationMs > 0) position.toFloat() / p.durationMs else 0f, tween(400), label = "progress")
         if (p.durationMs > 0) VerticalBar(
@@ -323,7 +351,7 @@ private fun PlayerView(p: Player, players: List<Player>, graded: Boolean, onPick
 internal fun Art(player: Player) {
     // artKey changes when the artwork does (it often arrives after the new title).
     val art = remember(player.id, player.artKey) { MediaHub.art(player.id)?.asImageBitmap() }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(CoverBackdrop)) {
         if (art != null) Image(art, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
     }
@@ -404,13 +432,20 @@ internal fun VerticalBar(
     }
 }
 
-internal enum class Glyph { PLAY, PAUSE, PREV, NEXT, SHUFFLE, REPEAT, REPEAT_ONE }
+internal enum class Glyph(val label: String) {
+    PLAY("Phát"), PAUSE("Tạm dừng"), PREV("Bài trước"), NEXT("Bài tiếp"),
+    SHUFFLE("Phát ngẫu nhiên"), REPEAT("Lặp lại"), REPEAT_ONE("Lặp bài này"),
+}
 
 /** Simple drawn icons, so no icon library is needed. */
 @Composable
 internal fun IconButton(glyph: Glyph, tint: Color, size: Int = 44, enabled: Boolean = true, onClick: () -> Unit) {
     val color = if (enabled) tint else Color.Gray.copy(alpha = 0.6f)
-    Box(Modifier.size(size.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.size(size.dp).semantics { contentDescription = glyph.label }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
         DrawCanvas(Modifier.size((size * 0.7f).dp)) {
             val s = this.size.width
             val stroke = Stroke(width = s * 0.08f, cap = StrokeCap.Round)

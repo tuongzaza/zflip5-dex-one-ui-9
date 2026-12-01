@@ -15,18 +15,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun AppIcon(label: String, icon: ImageBitmap?, modifier: Modifier = Modifier) {
+fun AppIcon(label: String, icon: ImageBitmap?, modifier: Modifier = Modifier, iconSize: Dp = 48.dp) {
     Column(
         modifier.padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (icon != null) Image(icon, contentDescription = label, modifier = Modifier.size(48.dp))
-        else Box(Modifier.size(48.dp).background(Color.DarkGray, CircleShape))
-        Text(label, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(iconSize))
+        else Box(Modifier.size(iconSize).background(CoverSurface, CircleShape), contentAlignment = Alignment.Center) {
+            Text(label.take(1).uppercase(), color = CoverAccent, fontSize = 16.sp)
+        }
+        Text(label, color = Color.White, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

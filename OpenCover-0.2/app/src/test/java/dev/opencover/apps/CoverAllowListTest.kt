@@ -15,6 +15,16 @@ class CoverAllowListTest {
 
     @Test fun emptySlotIsFilled() = assertEquals("a,0", withCoverApps(repo("0"), listOf("a,0"))!!.split('/')[25])
 
+    @Test fun readsTheSelectedAppsAndTheirProfiles() {
+        assertEquals(listOf("a,0", "a,10", "b,0"), coverList(repo("a,0;a,10;b,0;")))
+    }
+
+    @Test fun distinguishesAnEmptySelectionFromAnUnknownFormat() {
+        assertEquals(emptyList<String>(), coverList(repo("0")))
+        assertNull(coverList(repo("unknown")))
+        assertNull(coverList("0/0/0"))
+    }
+
     @Test fun leavesUnknownLayoutsAndNoChangeAlone() {
         assertNull(withCoverApps("0/0/0", listOf("a,0")))
         assertNull(withCoverApps(repo("a,0"), listOf("a,0")))

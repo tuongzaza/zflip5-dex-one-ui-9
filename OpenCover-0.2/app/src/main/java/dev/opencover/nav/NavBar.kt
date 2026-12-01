@@ -9,7 +9,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -20,22 +19,27 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.opencover.COVER_DISPLAY
 import dev.opencover.apps.AppLauncher
+import dev.opencover.apps.CoverLauncherPrefs
 import dev.opencover.phone.PhonePrefs
 import dev.opencover.quick.ShizukuShell
 import dev.opencover.ui.CoverActivity
+import dev.opencover.ui.CoverQuickSettingsActivity
 import kotlin.math.abs
 
 enum class NavButton { HOME, BACK, RECENTS }
 
-/** OpenCover's bar shows only over Samsung's (apps that hide it keep none) and never on the lock screen. */
-fun navBarShown(enabled: Boolean, samsungBar: Boolean, locked: Boolean): Boolean = enabled && samsungBar && !locked
+/** Keep navigation available in full-screen apps and hide it when the phone locks. */
+fun navBarShown(enabled: Boolean, samsungBar: Boolean, locked: Boolean, fullScreenApp: Boolean = false): Boolean =
+    enabled && (samsungBar || fullScreenApp) && !locked
 
 // Recents | Home | Back in three equal slots left of the camera lip (the cutout starts at x 379 of the 748 px cover).
 private const val RECENTS_L = 4f / 748; private const val RECENTS_R = 118f / 748
 private const val HOME_L = 128f / 748; private const val HOME_R = 242f / 748
 private const val BACK_L = 252f / 748; private const val BACK_R = 366f / 748
 private const val LIP_CENTER = 185f / 748 // middle of the part left of the lip, for the gesture pill
+private const val LIP_CHEVRON = (BACK_L + BACK_R) / 2 + 0.03f
 private const val PILL_HALF_WIDTH = 0.12f
+private const val PILL_TOUCH_MARGIN = 0.04f
 private const val CENTERED_CHEVRON = 0.7f
 private const val CHEVRON_TOUCH_RADIUS = 0.08f
 
@@ -58,13 +62,14 @@ private const val EDGE_BACK_PX = 60f
 
 /** A gesture on the bar that moved [dy] up (negative) and [dx] sideways, held still at the top for [heldMs]. */
 fun barGesture(dy: Float, dx: Float, heldMs: Long): NavButton? = when {
-    -dy < SWIPE_UP_PX || abs(dx) > -dy -> null // too short, or more sideways than up
+    -dy < SWIPE_UP_PX || abs(dx) * 1.25f > -dy -> null
     heldMs >= HOLD_MS -> NavButton.RECENTS
     else -> NavButton.HOME
 }
 
 /** A swipe from a screen edge that came [inward] px in: far enough means Back. */
-fun edgeBack(inward: Float): Boolean = inward >= EDGE_BACK_PX
+fun edgeBack(inward: Float, alongEdge: Float = 0f): Boolean =
+    inward >= EDGE_BACK_PX && inward >= abs(alongEdge) * 1.25f
 
 /**
  * The bar is always drawn and read in the cover's natural (upright) frame, so it looks and works the same whatever way
@@ -146,12 +151,23 @@ object NavPrefs {
  */
 object NavBar {
     private val views = mutableListOf<View>()
+    private var gestureBar: View? = null
+    private var quickPanelOwner: Any? = null
     private var bounds: Rect? = null
     private var maskedBounds: Rect? = null
     private var style: NavStyle? = null
     private var shownFor: Pair<Int, Boolean>? = null // rotation, keyboard up
+    private var displayRotation = -1
+    private var fallbackShown = false
 
     private var lastBar: Rect? = null
+
+    /** A hidden gesture window also stops receiving swipes. */
+    fun setQuickPanelVisible(owner: Any, visible: Boolean) {
+        if (visible) quickPanelOwner = owner
+        else if (quickPanelOwner === owner) quickPanelOwner = null
+        gestureBar?.visibility = if (quickPanelOwner == null) View.VISIBLE else View.GONE
+    }
 
     /**
      * Where OpenCover's bar goes: over Samsung's bar, or, while One UI's recents is up (Samsung hides its bar there and
@@ -190,22 +206,26 @@ object NavBar {
 
     /**
      * Shows the bar over [over], redraws it if Samsung's moved, the style or rotation changed or a keyboard came or went
-     * ([keyboard]: it then offers a hide-keyboard button), or removes it when [over] is null.
+     * With no system bar, [fullScreenApp] keeps a bar at the bottom and adds a pull-down at the top.
      */
-    fun update(service: AccessibilityService, over: Rect?, keyboard: Boolean = false) {
-        if (over == null || over.isEmpty) return hide()
+    fun update(service: AccessibilityService, systemBar: Rect?, keyboard: Boolean, fullScreenApp: Boolean) {
+        val fallback = systemBar == null && fullScreenApp
+        if (systemBar == null && !fallback) return hide()
         val s = NavPrefs.style(service)
-        val cover = service.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(COVER_DISPLAY) ?: return
+        val cover = service.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(COVER_DISPLAY) ?: return hide()
         val size = android.graphics.Point().also { @Suppress("DEPRECATION") cover.getRealSize(it) }
+        val context = service.createDisplayContext(cover)
+        val density = context.resources.displayMetrics.density
+        val fallbackHeight = maxOf((28 * density).toInt(), cover.cutout?.safeInsetBottom ?: 0)
         // Which screen edge the bar is on, as a turn from the bottom: everything is drawn and read as if it were at the
         // bottom. Samsung's buttons sit on the cover's physical bottom (so they turn with it); its gesture bar stays
         // on the screen's bottom.
+        var over = systemBar ?: Rect(0, size.y - fallbackHeight, size.x, size.y)
         var rot = barSide(over, size.x, size.y)
-        var over = over
         // Turned, with the system bar not on the camera-lip edge (Samsung's gestures): a black spacer along that edge
         // instead, holding the bar where it is upright, so nothing important sits behind the lip.
         // Samsung can leave its bar at the opposite edge even when rotation returns to zero.
-        val followContent = PhonePrefs(service).hasCoverRotation
+        val followContent = s == NavStyle.GESTURES || PhonePrefs(service).hasCoverRotation
         val mask = over.takeIf { followContent && rot != 0 }
         val quickSettingsEdge = mask != null && rot == 2
         val spacer = !followContent && cover.rotation != 0 && rot != cover.rotation
@@ -221,25 +241,37 @@ object NavBar {
             over = Rect(l, t, r, b)
             rot = cover.rotation
         }
-        if (views.isNotEmpty() && over == bounds && mask == maskedBounds && s == style && shownFor == (rot to keyboard)) return
+        if (views.isNotEmpty() && over == bounds && mask == maskedBounds && s == style &&
+            shownFor == (rot to keyboard) && displayRotation == cover.rotation && fallback == fallbackShown) return
         hide()
-        val wm = service.createDisplayContext(cover)
-            .createWindowContext(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
+        val wm = context.createWindowContext(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
             .getSystemService(WindowManager::class.java)
         // Hide the old controls if One UI leaves them next to the camera after rotation.
         mask?.let {
-            val shield = BarShield(service, quickSettingsEdge)
+            val shield = BarShield(service, quickSettingsEdge, opaque = true)
             add(wm, shield, it.left, it.top, it.width(), it.height())
         }
-        val narrowGestureBar = followContent && s == NavStyle.GESTURES
+        if (fallback) {
+            val topHeight = maxOf((18 * density).toInt(), cover.cutout?.safeInsetTop ?: 0)
+            add(wm, BarShield(service, quickSettingsEdge = true, opaque = false), 0, 0, size.x, topHeight)
+        }
+        val lip = rot == cover.rotation
+        val narrowGestureBar = (followContent || fallback) && s == NavStyle.GESTURES
         val fullWidth = over.width()
-        val touchStart = if (narrowGestureBar) (fullWidth * (0.5f - PILL_HALF_WIDTH - 0.04f)).toInt() else 0
+        val pillCenter = if (lip) LIP_CENTER else 0.5f
+        val chevron = if (lip) LIP_CHEVRON else CENTERED_CHEVRON
+        val touchStart = if (narrowGestureBar) (fullWidth * (pillCenter - PILL_HALF_WIDTH - PILL_TOUCH_MARGIN)).toInt() else 0
         val touchEnd = if (narrowGestureBar) {
-            val end = if (keyboard) CENTERED_CHEVRON + CHEVRON_TOUCH_RADIUS else 0.5f + PILL_HALF_WIDTH + 0.04f
+            val end = if (keyboard) maxOf(chevron + CHEVRON_TOUCH_RADIUS, pillCenter + PILL_HALF_WIDTH + PILL_TOUCH_MARGIN)
+            else pillCenter + PILL_HALF_WIDTH + PILL_TOUCH_MARGIN
             (fullWidth * end).toInt()
         } else fullWidth
-        val bar = BarView(service, service, s, rot, keyboard, lip = rot == cover.rotation, spacer,
+        val bar = BarView(service, service, s, rot, keyboard, lip, spacer,
             touchStart = touchStart, fullLength = fullWidth.takeIf { narrowGestureBar })
+        if (s == NavStyle.GESTURES) {
+            gestureBar = bar
+            if (quickPanelOwner != null) bar.visibility = View.GONE
+        }
         add(wm, bar, over.left + touchStart, over.top, touchEnd - touchStart, over.height())
         if (s == NavStyle.GESTURES) {
             // Back strips on the two edges beside the bar, between the top quarter (Samsung's panel pull-down) and the
@@ -257,15 +289,21 @@ object NavBar {
         maskedBounds = mask?.let(::Rect)
         style = s
         shownFor = rot to keyboard
+        displayRotation = cover.rotation
+        fallbackShown = fallback
     }
 
     /** Covers One UI's old bar; at the top edge it also handles the pull-down for quick settings. */
-    private class BarShield(private val service: AccessibilityService, private val quickSettingsEdge: Boolean) : View(service) {
+    private class BarShield(
+        private val service: AccessibilityService,
+        private val quickSettingsEdge: Boolean,
+        opaque: Boolean,
+    ) : View(service) {
         private var startX = 0f
         private var startY = 0f
 
         init {
-            setBackgroundColor(Color.BLACK)
+            if (opaque) setBackgroundColor(Color.BLACK)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
@@ -280,10 +318,7 @@ object NavBar {
                 MotionEvent.ACTION_UP -> {
                     val dy = event.rawY - startY
                     if (dy >= SWIPE_UP_PX && abs(event.rawX - startX) <= dy) {
-                        CoverActivity.current?.requestQuickSettings() ?: AppLauncher.start(
-                            service, Intent(service, CoverActivity::class.java)
-                                .putExtra(CoverActivity.EXTRA_QUICK_SETTINGS, true), animate = false,
-                        )
+                        CoverQuickSettingsActivity.open(service)
                     }
                 }
             }
@@ -309,10 +344,13 @@ object NavBar {
     fun hide() {
         views.forEach { v -> runCatching { v.context.getSystemService(WindowManager::class.java).removeView(v) } }
         views.clear()
+        gestureBar = null
         bounds = null
         maskedBounds = null
         style = null
         shownFor = null
+        displayRotation = -1
+        fallbackShown = false
     }
 
     /** Samsung's own swipe gestures are on (Settings > Display > Navigation bar). */
@@ -398,18 +436,17 @@ object NavBar {
                 AppLauncher.start(service, intent, animate = false)
             }
             NavButton.BACK -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            // One UI's own recents runs on the cover, but Samsung answers an app's launch with "Please open phone";
-            // the same launch from the shell works (FreeFlip, Cover Recents). Without Shizuku: Android's recents action.
+            // The global Recents action targets the inner display on this phone. Open the overview on the cover.
             NavButton.RECENTS -> Thread {
+                val standalone = CoverLauncherPrefs.standalone(service)
                 // Without "recent.displayId 0" Samsung lists only the cover's own tasks ("No recently used apps").
-                val ok = ShizukuShell.run(
+                val ok = !standalone && ShizukuShell.run(
                     "am", "start", "--display", "$COVER_DISPLAY", "-f", "0x10008000", "-n", RECENTS_COMPONENT,
                     "--ei", "com.samsung.android.activity.displayid", "0",
                     "--ei", "com.samsung.android.activity.recent.displayId", "0",
                     "--ez", "com.android.systemui.recents.extra.RESET_RECENTS", "true",
                     "--ez", "com.android.launcher3.intent.extra.FORCE_OVERVIEW", "true",
                 )
-                // Without Shizuku: the same start from the accessibility service (Samsung's launcher is on the cover list).
                 if (!ok) service.mainExecutor.execute {
                     runCatching {
                         AppLauncher.startApp(service, Intent().setComponent(android.content.ComponentName.unflattenFromString(RECENTS_COMPONENT))
@@ -438,7 +475,7 @@ object NavBar {
     ) : View(ctx) {
         /** Where the pill and, with a keyboard up, the hide button sit along the bar (fractions of its length). */
         private val pillCenter = if (lip) LIP_CENTER else 0.5f
-        private val chevronAt = if (lip) (BACK_L + BACK_R) / 2 + 0.03f else CENTERED_CHEVRON
+        private val chevronAt = if (lip) LIP_CHEVRON else CENTERED_CHEVRON
         private val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
         private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 4f; color = Color.rgb(0x44, 0x44, 0x46); strokeCap = Paint.Cap.ROUND
@@ -446,9 +483,13 @@ object NavBar {
         private var down: NavButton? = null
         private var startX = 0f
         private var startY = 0f
-        private var topY = 0f
-        private var stillSince = 0L
+        private var swiping = false
+        private var onChevron = false
         private var fired = false
+        private val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
+        private var holdArmed = false
+        private var anchorX = 0f
+        private var anchorY = 0f
 
         private val pressed = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0x40, 0, 0, 0) }
 
@@ -515,6 +556,27 @@ object NavBar {
             if (b == NavButton.BACK && keyboard) hideKeyboard(service) else act(service, b)
         }
 
+        private fun fireGesture(button: NavButton) {
+            if (fired) return
+            fired = true
+            clearGesture()
+            if (button == NavButton.HOME && CoverActivity.current == null && samsungGestures()) raiseCurtain(service)
+            fire(button)
+        }
+
+        private fun clearGesture() {
+            removeCallbacks(longPress)
+            removeCallbacks(holdAfterSwipe)
+            holdArmed = false
+            swiping = false
+            onChevron = false
+        }
+
+        override fun onDetachedFromWindow() {
+            clearGesture()
+            super.onDetachedFromWindow()
+        }
+
         /** The button under a touch, read upright. */
         private fun buttonUnder(e: MotionEvent): NavButton? = buttonAt(barPoint(e.x, e.y, width, height, rotation).first, long, lip)
 
@@ -533,40 +595,37 @@ object NavBar {
             val (dx, dy) = toNatural(e.rawX - startX, e.rawY - startY, rotation)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    startX = e.rawX; startY = e.rawY; topY = 0f; stillSince = SystemClock.uptimeMillis(); fired = false
+                    clearGesture()
+                    startX = e.rawX; startY = e.rawY; fired = false
                     val alongBar = barPoint(e.x, e.y, width, height, rotation).first + touchStart
-                    onChevron = abs(alongBar / long - chevronAt) < CHEVRON_TOUCH_RADIUS
-                    // Long-press for Recents: with Samsung's swipe gestures on, the system takes any swipe up from
-                    // the bottom edge before it gets here, but a finger held still stays ours.
-                    if (!onChevron || !keyboard) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                    onChevron = keyboard && abs(alongBar / long - chevronAt) < CHEVRON_TOUCH_RADIUS
+                    swiping = !onChevron && abs(alongBar / long - pillCenter) <= PILL_HALF_WIDTH + PILL_TOUCH_MARGIN
+                    if (swiping) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    if (abs(dx) > 20 || abs(dy) > 20) removeCallbacks(longPress)
-                    // Samsung's swipe gestures take this swipe in a moment and briefly show Samsung's cover home on the
-                    // way: go Home now, behind a curtain of the wallpaper that hides Samsung's home until ours is up.
-                    if (!fired && CoverActivity.current == null && samsungGestures() && -dy > 16 && abs(dx) < -dy) {
-                        fired = true
-                        removeCallbacks(longPress)
-                        raiseCurtain(service)
-                        fire(NavButton.HOME)
+                MotionEvent.ACTION_MOVE -> if (swiping) {
+                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) removeCallbacks(longPress)
+                    if (barGesture(dy, dx, 0) == null) {
+                        removeCallbacks(holdAfterSwipe)
+                        holdArmed = false
+                    } else if (!holdArmed || abs(dx - anchorX) > touchSlop || abs(dy - anchorY) > touchSlop) {
+                        anchorX = dx; anchorY = dy
+                        holdArmed = true
+                        removeCallbacks(holdAfterSwipe)
+                        postDelayed(holdAfterSwipe, HOLD_MS)
                     }
-                    if (dy < topY - 8) { topY = dy; stillSince = SystemClock.uptimeMillis() } // still climbing
-                    val held = SystemClock.uptimeMillis() - stillSince
-                    if (!fired && barGesture(dy, dx, held) == NavButton.RECENTS) { fired = true; fire(NavButton.RECENTS) }
                 }
-                MotionEvent.ACTION_UP -> if (!fired) {
-                    val g = barGesture(dy, dx, 0)
-                    // A tap on the chevron beside the pill hides the keyboard.
-                    if (g == null && keyboard && onChevron && abs(dx) < 20 && abs(dy) < 20) fire(NavButton.BACK)
-                    else g?.let(::fire)
+                MotionEvent.ACTION_UP -> {
+                    if (onChevron && abs(dx) <= touchSlop && abs(dy) <= touchSlop) fireGesture(NavButton.BACK)
+                    else if (swiping) barGesture(dy, dx, 0)?.let(::fireGesture)
+                    clearGesture()
                 }
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> clearGesture()
             }
-            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) removeCallbacks(longPress)
             return true
         }
 
-        private val longPress = Runnable { if (!fired) { fired = true; fire(NavButton.RECENTS) } }
-        private var onChevron = false
+        private val longPress = Runnable { if (swiping) fireGesture(NavButton.RECENTS) }
+        private val holdAfterSwipe = Runnable { if (swiping && holdArmed) fireGesture(NavButton.RECENTS) }
     }
 
     /** A thin strip on a screen edge: swipe inward far enough for Back. */
@@ -574,19 +633,23 @@ object NavBar {
     private class EdgeView(ctx: Context, private val service: AccessibilityService, private val fromLeft: Boolean, private val rotation: Int) : View(ctx) {
         private var startX = 0f
         private var startY = 0f
+        private var tracking = false
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY }
+                MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; tracking = true }
                 MotionEvent.ACTION_UP -> {
-                    val dx = toNatural(e.rawX - startX, e.rawY - startY, rotation).first // towards the cover's right
+                    if (!tracking) return true
+                    tracking = false
+                    val (dx, dy) = toNatural(e.rawX - startX, e.rawY - startY, rotation)
                     val inward = if (fromLeft) dx else -dx
-                    if (edgeBack(inward)) {
+                    if (edgeBack(inward, dy)) {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         act(service, NavButton.BACK)
                     }
                 }
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> tracking = false
             }
             return true
         }

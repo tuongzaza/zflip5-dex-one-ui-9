@@ -69,6 +69,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ui.CoverQuickSettingsActivity"
+            android:exported="false" android:excludeFromRecents="true" android:taskAffinity=""
+            android:noHistory="true" android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|fontWeightAdjustment|keyboardHidden|uiMode" />
+        <activity android:name=".lock.CoverLockActivity"
+            android:exported="false" android:excludeFromRecents="true" android:taskAffinity=""
+            android:noHistory="true" android:launchMode="singleTop" android:showWhenLocked="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale|fontWeightAdjustment|keyboardHidden|uiMode" />
         <activity android:name=".desk.PhoneModeActivity" android:exported="true"
             android:label="Điện thoại / Bàn di chuột" android:excludeFromRecents="true" android:launchMode="singleTask"
             android:resizeableActivity="true">

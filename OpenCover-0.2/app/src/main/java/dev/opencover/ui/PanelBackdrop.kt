@@ -31,7 +31,7 @@ fun PanelBackdrop(content: @Composable () -> Unit) {
     val still = Wallpaper.homeStill
     Box(Modifier.fillMaxSize()) {
         when (style) {
-            PanelStyle.FROSTED -> Box(Modifier.fillMaxSize().background(Color(0xFF0E0E14).copy(alpha = s.opacity))) { content() }
+            PanelStyle.FROSTED -> Box(Modifier.fillMaxSize().background(Color(0xFF101B2C).copy(alpha = s.opacity))) { content() }
             PanelStyle.SCRIM -> Box(Modifier.fillMaxSize().padding(top = 10.dp).background(Color(0xFF0A0A0C).copy(alpha = s.opacity), SheetShape)) { content() }
             PanelStyle.TINT -> {
                 val tint = remember(still) { tintOf(still) }

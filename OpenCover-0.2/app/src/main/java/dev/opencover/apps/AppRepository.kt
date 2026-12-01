@@ -39,6 +39,14 @@ class AppRepository(private val ctx: Context) {
         }.filter { it.pkg != ctx.packageName }
     }
 
+    fun listedOnCover(apps: List<AppEntry>, coverList: Set<String>): List<AppEntry> {
+        val profiles = launcherApps.profiles.associateBy(::serial)
+        return apps.filter { app ->
+            val profile = profiles[app.user] ?: return@filter false
+            CoverAllowList.contains(coverList, app.pkg, profile)
+        }
+    }
+
     private fun lastUsedByPackage(): Map<String, Long> {
         val now = System.currentTimeMillis()
         return ctx.getSystemService(UsageStatsManager::class.java)

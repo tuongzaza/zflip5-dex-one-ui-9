@@ -274,10 +274,18 @@ class CoverAccessibility : AccessibilityService() {
             navAsked.set(false)
             val bar = NavBar.samsungBar(this)
             val keyboard = keyboardUp()
+            val fullScreenApp = bar == null && runCatching {
+                windowsOnAllDisplays[COVER_DISPLAY].orEmpty().any {
+                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+                }
+            }.getOrDefault(false)
             handler.post {
+                if (instance !== this) return@post
                 val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-                // Not over the black cover while the desk is in use (it would be the only thing lit).
-                NavBar.update(this, bar.takeIf { navBarShown(NavPrefs.enabled(this), bar != null, locked) && !dev.opencover.desk.Desk.coverDark }, keyboard)
+                val cover = getSystemService(DisplayManager::class.java).getDisplay(COVER_DISPLAY)
+                val enabled = navBarShown(NavPrefs.enabled(this), bar != null, locked, fullScreenApp) &&
+                    cover?.state == Display.STATE_ON && !dev.opencover.desk.Desk.coverDark
+                if (enabled) NavBar.update(this, bar, keyboard, fullScreenApp) else NavBar.hide()
             }
         }
     }

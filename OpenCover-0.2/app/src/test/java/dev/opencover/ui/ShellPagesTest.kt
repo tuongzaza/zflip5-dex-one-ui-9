@@ -17,6 +17,10 @@ class ShellPagesTest {
         assertEquals(Panel.MEDIA, panelFor(HOME_PAGE, up = true))
         assertEquals(Panel.QUICK_SETTINGS, panelFor(HOME_PAGE, up = false))
     }
+    @Test fun standaloneHomeSwipesOpenDrawerAndQuickSettings() {
+        assertEquals(Panel.DRAWER, panelFor(HOME_PAGE, up = true, standalone = true))
+        assertEquals(Panel.QUICK_SETTINGS, panelFor(HOME_PAGE, up = false, standalone = true))
+    }
     @Test fun appsPageSwipeUpOpensDrawerOnly() {
         assertEquals(Panel.DRAWER, panelFor(FIRST_APPS_PAGE + 1, up = true))
         assertNull(panelFor(FIRST_APPS_PAGE, up = false))

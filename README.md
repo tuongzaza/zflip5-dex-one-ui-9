@@ -4,9 +4,14 @@ Bản tùy chỉnh từ [OpenCover 0.2](https://github.com/Shmubbier/OpenCover/r
 
 **[Tải APK 0.2.14](https://github.com/tuongzaza/zflip5-dex-one-ui-9/releases/download/v0.2.14/OpenCover-0.2.14.apk)** · **[Hướng dẫn cài đặt tiếng Việt](docs/CAI_DAT.md)** · [Các bản phát hành](https://github.com/tuongzaza/zflip5-dex-one-ui-9/releases)
 
+Mã nguồn hiện tại là **0.2.19**.
+
 ## Tính năng
 
 - Launcher trên màn hình gập, xoay màn hình và thanh điều hướng theo nội dung.
+- **Launcher độc lập** mở ứng dụng trực tiếp trên màn hình ngoài qua MultiStar. Vuốt lên từ Trang chủ để tìm ứng dụng đã thêm. Vuốt xuống để mở Cài đặt nhanh và trình phát.
+- Vuốt trái trên lưới ứng dụng để mở Thông báo. Vuốt lên rồi giữ thanh điều hướng để mở Đa nhiệm trên màn hình ngoài.
+- AOD dùng giao diện Samsung theo mặc định. Có thể chọn giao diện OpenCover trong **Lock screen & AOD → Giao diện AOD**.
 - Desktop trên màn hình USB-C: ứng dụng chạy trong cửa sổ, có taskbar và các nút thu nhỏ, phóng to/khôi phục, chia vùng và đóng đi theo từng cửa sổ.
 - Rê chuột vào `▥` để mở sơ đồ chia đôi/chia ba; bấm vùng để đặt app vào đó, hoặc `↻` để tự sắp xếp 2–3 app đang mở. Nền cụm nút khớp màu thanh tiêu đề. Xem [hướng dẫn cửa sổ](docs/window-layout.md).
 - Dùng điện thoại bình thường hoặc làm bàn di chuột qua mục **Chế độ điện thoại** trong truy cập nhanh. Có nút làm đen màn hình điện thoại khi vẫn dùng desktop; chạm để hiện lại.
@@ -18,6 +23,8 @@ Bản tùy chỉnh từ [OpenCover 0.2](https://github.com/Shmubbier/OpenCover/r
 ## Tương thích
 
 APK yêu cầu **Android 14 trở lên**. Bản hiện tại đã được thử trên **Galaxy Z Flip5 SM-F731N, One UI 8.5 / Android 16**. Các tính năng cover và desktop dùng API riêng của Samsung; cài được APK không đồng nghĩa mọi chức năng hoạt động trên mọi máy. Desktop cần Shizuku đang chạy và một màn hình được Android nhận diện. Không bổ sung khả năng xuất hình cho cáp, hub hoặc thiết bị không hỗ trợ đường kết nối đó.
+
+Launcher độc lập bật mặc định. Chọn ứng dụng trong **Good Lock → MultiStar → I ♡ Galaxy Foldable → Launcher Widget**. Muốn dùng lại cách mở qua Shizuku, tắt **Launcher độc lập** trong Cài đặt OpenCover. One UI vẫn quyết định những màn hình hệ thống được mở khi máy gập.
 
 Phóng to cửa sổ không bảo đảm ứng dụng chuyển sang giao diện tablet: Cài đặt Samsung và YouTube vẫn dùng bố cục điện thoại trên máy thử. Bản này không giả model thiết bị và không yêu cầu root.
 

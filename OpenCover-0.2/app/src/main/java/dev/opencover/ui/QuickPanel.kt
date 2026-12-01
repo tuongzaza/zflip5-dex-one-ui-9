@@ -1,10 +1,12 @@
 package dev.opencover.ui
 
 import android.app.Activity
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -14,20 +16,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,6 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.opencover.apps.CoverLauncherPrefs
+import dev.opencover.nav.NavBar
 import dev.opencover.quick.COLS
 import dev.opencover.quick.Need
 import dev.opencover.quick.PAGE_SIZE
@@ -77,9 +87,29 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** Swipe-down quick settings. Hold a tile for its settings page; the pencil edits tiles; swipe up or Back closes (Shell). */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QuickPanel() {
+fun QuickPanel(onSettings: (() -> Unit)? = null) {
     val ctx = LocalContext.current
+    val standalone = CoverLauncherPrefs.standalone(ctx)
+    val panel = remember { Any() }
+    LifecycleResumeEffect(panel) {
+        val controller = (ctx as? Activity)?.window?.insetsController
+        val previousBehavior = controller?.systemBarsBehavior
+        val navigationBars = android.view.WindowInsets.Type.navigationBars()
+        NavBar.setQuickPanelVisible(panel, true)
+        controller?.apply {
+            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(navigationBars)
+        }
+        onPauseOrDispose {
+            controller?.apply {
+                show(navigationBars)
+                if (previousBehavior != null) systemBarsBehavior = previousBehavior
+            }
+            NavBar.setQuickPanelVisible(panel, false)
+        }
+    }
     DisposableEffect(Unit) {
         QuickState.start(ctx)
         onDispose { QuickState.stop(ctx) }
@@ -96,6 +126,14 @@ fun QuickPanel() {
     val has = remember(v) { QuickState.granted(ctx) }
     val hidden = hiddenTiles(tiles)
 
+    fun openSettings(t: Tile) {
+        val page = settingsAction(t)
+        if (page == null) hint = "${t.label} has no settings page"
+        else runCatching {
+            if (standalone) AppLauncher.startApp(ctx, Intent(page)) else AppLauncher.start(ctx, Intent(page))
+        }.onFailure { hint = "Couldn't open ${t.label} settings" }
+    }
+
     fun tap(t: Tile) {
         // Shizuku commands block; everything else touches main-thread APIs (window, camera).
         if (t.need == Need.SHIZUKU) scope.launch {
@@ -110,16 +148,19 @@ fun QuickPanel() {
 
     Column(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        // Header: cover brightness and battery, or Done while editing.
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        val shape = RoundedCornerShape(17.dp)
+        Row(
+            Modifier.fillMaxWidth().background(CoverSurface, shape).border(1.dp, CoverStroke, shape).padding(horizontal = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (editing) {
-                Text("Edit tiles", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                if (hidden.isNotEmpty() && !onAddPage) TextButton(onClick = { scope.launch { pager.animateScrollToPage(pages - 1) } }) { Text("+ Add") }
-                TextButton(onClick = { editRequested = false }) { Text("Done") }
+                Text("Chỉnh ô điều khiển", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                if (hidden.isNotEmpty() && !onAddPage) TextButton(onClick = { scope.launch { pager.animateScrollToPage(pages - 1) } }) { Text("Thêm") }
+                TextButton(onClick = { editRequested = false }) { Text("Xong") }
             } else {
-                Icon(Icons.Filled.BrightnessMedium, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                Icon(Icons.Filled.BrightnessMedium, "Độ sáng", tint = CoverAccent, modifier = Modifier.size(20.dp))
                 // Real cover brightness needs Shizuku; without it the slider dims only OpenCover.
                 val cover = Need.SHIZUKU in has
                 var level by remember { mutableFloatStateOf(0.5f) }
@@ -130,14 +171,23 @@ fun QuickPanel() {
                 }
                 Slider(
                     value = level, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    thumb = { Box(Modifier.size(15.dp).background(CoverAccent, CircleShape)) },
+                    track = { state ->
+                        Box(Modifier.fillMaxWidth().height(7.dp).background(CoverStroke, CircleShape)) {
+                            Box(Modifier.fillMaxWidth(state.value).fillMaxHeight().background(CoverAccent, CircleShape))
+                        }
+                    },
                     onValueChange = {
                         level = it
                         if (!cover) (ctx as? Activity)?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = it.coerceAtLeast(0.02f) } }
                     },
                     onValueChangeFinished = { if (cover) scope.launch(Dispatchers.IO) { QuickState.setBrightness(level) } },
                 )
-                Text("${remember(v) { QuickState.battery(ctx) }}%", color = Color.White, fontSize = 14.sp)
-                IconButton(onClick = { editRequested = true }) { Icon(Icons.Filled.Edit, "Edit tiles", tint = Color.White) }
+                Text("${remember(v) { QuickState.battery(ctx) }}%", color = CoverAccent, fontSize = 12.sp)
+                if (onSettings != null) IconButton(onClick = onSettings) {
+                    Icon(Icons.Filled.Settings, "Cài đặt OpenCover", tint = CoverMuted)
+                }
+                IconButton(onClick = { editRequested = true }) { Icon(Icons.Filled.Edit, "Chỉnh ô điều khiển", tint = CoverMuted) }
             }
         }
 
@@ -177,18 +227,18 @@ fun QuickPanel() {
                                         },
                                 ) { TileButton(t, on = false, enabled = true, badge = "-", onTap = { save(tiles - t) }) }
                             }
-                            else -> TileButton(
-                                t, on = usable(t.need, has) && remember(v) { QuickState.isOn(ctx, t) } == true,
-                                enabled = usable(t.need, has),
-                                label = if (t == Tile.SOUND) remember(v) { QuickState.ringer(ctx) }.label() else t.label,
-                                icon = if (t == Tile.SOUND) remember(v) { QuickState.ringer(ctx) }.icon() else t.icon(),
-                                onTap = { tap(t) },
-                                onLongPress = {
-                                    val page = settingsAction(t)
-                                    if (page == null) hint = "${t.label} has no settings page"
-                                    else runCatching { AppLauncher.start(ctx, Intent(page)) }.onFailure { hint = "Couldn't open ${t.label} settings" }
-                                },
-                            )
+                            else -> {
+                                val canToggle = usable(t.need, has)
+                                val settingsFallback = standalone && !canToggle && settingsAction(t) != null
+                                TileButton(
+                                    t, on = canToggle && remember(v) { QuickState.isOn(ctx, t) } == true,
+                                    enabled = canToggle || settingsFallback,
+                                    label = if (t == Tile.SOUND) remember(v) { QuickState.ringer(ctx) }.label() else t.label,
+                                    icon = if (t == Tile.SOUND) remember(v) { QuickState.ringer(ctx) }.icon() else t.icon(),
+                                    onTap = { if (settingsFallback) openSettings(t) else tap(t) },
+                                    onLongPress = { openSettings(t) },
+                                )
+                            }
                         }
                     }
                 }
@@ -197,13 +247,13 @@ fun QuickPanel() {
         // Page dots; in edit mode the last one is the "+" page of hidden tiles.
         if (pages > 1) Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             for (i in 0 until pages) {
-                val color = if (i == pager.currentPage) Color.White else Color.Gray
+                val color = if (i == pager.currentPage) CoverAccent else CoverStroke
                 if (editing && hidden.isNotEmpty() && i == pages - 1) Text("+", color = color, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 4.dp))
                 else Box(Modifier.padding(horizontal = 4.dp).size(6.dp).background(color, CircleShape))
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            Text(hint ?: when { onAddPage -> "Tap a tile to add it"; editing -> "Tap a tile to remove it, hold and drag to move"; else -> "" },
+            Text(hint ?: when { onAddPage -> "Chạm vào ô để thêm"; editing -> "Chạm để bỏ, nhấn giữ rồi kéo để đổi chỗ"; else -> "" },
                 color = Color.LightGray, fontSize = 12.sp)
         }
     }
@@ -221,21 +271,23 @@ private fun TileButton(
     badge: String? = null,
     onLongPress: (() -> Unit)? = null, // null in edit mode, so the drag-to-move gesture gets the long press
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
+            val shape = RoundedCornerShape(17.dp)
             Box(
-                Modifier.size(56.dp).background(if (on) Color.White else Color(0xFF2A2A2A), CircleShape)
+                Modifier.size(54.dp).clip(shape).background(if (on) CoverAccent else CoverSurface)
+                    .border(1.dp, if (on) Color.Transparent else CoverStroke, shape)
                     .then(if (onLongPress != null) Modifier.combinedClickable(onClick = onTap, onLongClick = onLongPress) else Modifier.clickable(onClick = onTap)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, label, tint = when { on -> Color.Black; enabled -> Color.White; else -> Color.Gray })
+                Icon(icon, label, tint = when { on -> Color(0xFF13362D); enabled -> Color.White; else -> CoverMuted.copy(alpha = 0.55f) })
             }
             if (badge != null) Box(
                 Modifier.align(Alignment.TopEnd).size(20.dp).background(Color(0xFF7A1F1F), CircleShape),
                 contentAlignment = Alignment.Center,
             ) { Text(badge, color = Color.White, fontSize = 14.sp) }
         }
-        Text(label, color = if (enabled) Color.White else Color.Gray, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = if (enabled) Color.White else CoverMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -259,5 +311,5 @@ private fun Tile.icon(): ImageVector = when (this) {
     Tile.HOTSPOT -> Icons.Filled.WifiTethering
 }
 
-private fun Ringer.label() = when (this) { Ringer.RING -> "Ring"; Ringer.VIBRATE -> "Vibrate"; Ringer.MUTE -> "Mute" }
+private fun Ringer.label() = when (this) { Ringer.RING -> "Đổ chuông"; Ringer.VIBRATE -> "Rung"; Ringer.MUTE -> "Im lặng" }
 private fun Ringer.icon() = when (this) { Ringer.RING -> Icons.AutoMirrored.Filled.VolumeUp; Ringer.VIBRATE -> Icons.Filled.Vibration; Ringer.MUTE -> Icons.AutoMirrored.Filled.VolumeOff }

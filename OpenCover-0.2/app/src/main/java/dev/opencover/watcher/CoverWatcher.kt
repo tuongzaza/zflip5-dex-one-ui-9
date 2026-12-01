@@ -29,7 +29,7 @@ import dev.opencover.phone.HeatGuard
 import dev.opencover.ui.CoverActivity
 
 /**
- * Opens the launcher when the cover screen becomes usable (unlock, or fold while unlocked).
+ * Opens the launcher when switching from the inner display to the cover.
  * The Home redirect lives in [CoverAccessibility], whose presence also exempts these starts
  * from Android 16's background-activity-start block.
  */
@@ -37,7 +37,7 @@ class CoverWatcher : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var displays: DisplayManager
     private lateinit var keyguard: KeyguardManager
-    private var wasActive = false
+    private var switchingFromInner = false
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = dev.opencover.phone.Desktop.onDisplaysChanged(this@CoverWatcher)
@@ -56,12 +56,10 @@ class CoverWatcher : Service() {
                     // what it changed (OpenCover's accessibility service above all).
                     if (MirrorService.instance == null) dev.opencover.mirror.MirrorEnv.recover(applicationContext)
                     BankingMode.resume(this@CoverWatcher) // backstop if usage access is missing
-                    // A notification tapped in peek opens on the cover; if it's gone, Home opens as usual.
+                    // Only a notification selected on the lock screen should replace the current task on unlock.
                     val pending = openOnUnlock(LockScreen.pendingOpen, coverActive() && MirrorService.instance == null)
                     LockScreen.pendingOpen = null
-                    if (pending == null || !NotificationStore.open(this@CoverWatcher, pending)) {
-                        if (coverActive()) openLauncher("unlock", unlocked = true)
-                    }
+                    if (pending != null && NotificationStore.open(this@CoverWatcher, pending)) switchingFromInner = false
                 }
                 Intent.ACTION_SCREEN_OFF -> { paused = false; LockScreen.pendingOpen = null; dev.opencover.phone.DeepSleep.screenOff(c) }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_POWER_CONNECTED -> dev.opencover.phone.DeepSleep.awake()
@@ -138,17 +136,19 @@ class CoverWatcher : Service() {
 
     private fun onCoverStateMaybeChanged() {
         KeepAwake.attach(this) // retries if the overlay permission arrived after we started
-        val active = coverActive()
-        if (active && !wasActive && !keyguard.isKeyguardLocked) openLauncher("fold")
-        if (displays.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON) KeepAwake.set(this, false)
-        wasActive = active
+        if (displays.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON) {
+            switchingFromInner = true
+            KeepAwake.set(this, false)
+        } else if (switchingFromInner && coverActive() && !keyguard.isKeyguardLocked) {
+            switchingFromInner = false
+            openLauncher()
+        }
     }
 
-    /** [unlocked]: straight from the lock screen; Home plays its own entrance instead of the system's app-open animation. */
-    private fun openLauncher(why: String, unlocked: Boolean = false) {
+    private fun openLauncher() {
         if (MirrorService.instance != null) return // the forced unfolded state looks like a fold
-        Log.i(TAG, "open launcher ($why)")
-        AppLauncher.start(this, Intent(this, CoverActivity::class.java).putExtra(CoverActivity.EXTRA_UNLOCKED, unlocked), animate = !unlocked)
+        Log.i(TAG, "open launcher (fold)")
+        AppLauncher.start(this, Intent(this, CoverActivity::class.java))
     }
 
     private fun notification(): Notification {

@@ -13,19 +13,19 @@ enum class Tile(val label: String, val need: Need) {
     PHONE_MODE("Chế độ điện thoại", Need.NONE),
     WIFI("Wi-Fi", Need.SHIZUKU),
     BLUETOOTH("Bluetooth", Need.SHIZUKU),
-    FLASHLIGHT("Flashlight", Need.NONE),
-    ROTATION("Auto-rotate", Need.SHIZUKU),
-    SOUND("Sound", Need.NONE),
-    DND("Do not disturb", Need.NOTIFICATION_ACCESS),
-    BATTERY_SAVER("Battery saver", Need.SECURE_SETTINGS), // "low_power", which OpenCover may write
-    LOCATION("Location", Need.SECURE_SETTINGS),
-    MOBILE_DATA("Mobile data", Need.SHIZUKU),
-    AIRPLANE("Airplane", Need.SHIZUKU),
+    FLASHLIGHT("Đèn pin", Need.NONE),
+    ROTATION("Tự xoay", Need.SHIZUKU),
+    SOUND("Âm thanh", Need.NONE),
+    DND("Không làm phiền", Need.NOTIFICATION_ACCESS),
+    BATTERY_SAVER("Tiết kiệm pin", Need.SECURE_SETTINGS), // "low_power", which OpenCover may write
+    LOCATION("Vị trí", Need.SECURE_SETTINGS),
+    MOBILE_DATA("Dữ liệu di động", Need.SHIZUKU),
+    AIRPLANE("Máy bay", Need.SHIZUKU),
     NFC("NFC", Need.SHIZUKU),
-    DARK_MODE("Dark mode", Need.SHIZUKU),
-    KEEP_AWAKE("Keep awake", Need.NONE),
+    DARK_MODE("Giao diện tối", Need.SHIZUKU),
+    KEEP_AWAKE("Giữ sáng", Need.NONE),
     MIRROR("Mirror", Need.NONE), // Shizuku adds live touch and hides OpenCover for banking apps; not needed
-    HOTSPOT("Hotspot", Need.SHIZUKU),
+    HOTSPOT("Điểm phát Wi-Fi", Need.SHIZUKU),
 }
 
 const val COLS = 4

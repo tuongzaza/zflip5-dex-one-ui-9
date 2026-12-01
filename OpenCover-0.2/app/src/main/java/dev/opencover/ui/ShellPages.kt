@@ -17,8 +17,9 @@ enum class Edge { TOP, BOTTOM }
 enum class Panel(val edge: Edge) { MEDIA(Edge.BOTTOM), QUICK_SETTINGS(Edge.TOP), DRAWER(Edge.BOTTOM) }
 
 /** Which panel a vertical swipe opens on [pagerPage], or null. */
-fun panelFor(pagerPage: Int, up: Boolean): Panel? = when {
-    pagerPage == HOME_PAGE -> if (up) Panel.MEDIA else Panel.QUICK_SETTINGS
+fun panelFor(pagerPage: Int, up: Boolean, standalone: Boolean = false): Panel? = when {
+    pagerPage == HOME_PAGE && !up -> Panel.QUICK_SETTINGS
+    pagerPage == HOME_PAGE -> if (standalone) Panel.DRAWER else Panel.MEDIA
     pagerPage >= FIRST_APPS_PAGE && up -> Panel.DRAWER
     else -> null
 }

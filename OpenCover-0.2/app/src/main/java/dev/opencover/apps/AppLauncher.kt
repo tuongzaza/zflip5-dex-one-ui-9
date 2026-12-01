@@ -15,6 +15,14 @@ import dev.opencover.quick.ShizukuShell
 import dev.opencover.watcher.CoverAccessibility
 
 object AppLauncher {
+    const val SAMSUNG_VOICE_RECORDER = "com.sec.android.app.voicenote"
+
+    fun openGoodLock(ctx: Context) {
+        val intent = ctx.packageManager.getLaunchIntentForPackage("com.samsung.android.goodlock")
+        val opened = intent != null && runCatching { startApp(ctx, intent) }.isSuccess
+        if (!opened) Toast.makeText(ctx, "Mở Good Lock và chọn MultiStar trong danh sách.", Toast.LENGTH_LONG).show()
+    }
+
     fun options(): Bundle =
         ActivityOptions.makeBasic().setLaunchDisplayId(COVER_DISPLAY).toBundle()
 
@@ -65,7 +73,7 @@ object AppLauncher {
     /**
      * Launches an installed app on the cover display as the given user (serial number); [onFail] runs on the main
      * thread if it didn't open. Samsung answers many apps launched by another app with "Open phone to continue", but
-     * lets the same launch from the shell through, so Shizuku goes first.
+     * lets the same launch from the shell through in modes that allow a Shizuku fallback.
      */
     fun launch(
         ctx: Context, pkg: String, activity: String, user: Long, onFail: () -> Unit = {},
@@ -75,12 +83,10 @@ object AppLauncher {
         // UserHandle's id is hidden API; its toString is "UserHandle{<id>}".
         val userId = handle?.toString()?.substringAfter('{')?.substringBefore('}')
         val main = Handler(Looper.getMainLooper())
-        // With every app on the cover list (see CoverAllowList) the accessibility start works for all of them, and it
-        // can carry the grow-from-the-icon animation; Shizuku's am start can't, so it is only the fallback then.
-        val listed = ctx.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED && CoverAccessibility.instance != null
+        val listed = handle != null && CoverAllowList.listedApps.value?.let { CoverAllowList.contains(it, pkg, handle) } == true
+        val standalone = CoverLauncherPrefs.standalone(ctx)
         Thread {
-            val shell = !listed && userId != null && ShizukuShell.run(
+            val shell = !standalone && !listed && userId != null && ShizukuShell.run(
                 "am", "start", "--display", "$COVER_DISPLAY", "--user", userId,
                 "-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER, "-f", "${LAUNCHER_FLAGS}", "-n", "$pkg/$activity",
             )
@@ -89,7 +95,7 @@ object AppLauncher {
                     requireNotNull(handle) { "user $user gone" }
                     val service = CoverAccessibility.instance
                     val own = handle == android.os.Process.myUserHandle()
-                    if (listed && own && view != null && from != null) {
+                    if (!standalone && listed && own && view != null && from != null) {
                         // From OpenCover's own screen: the system only honors its animation options for the screen that
                         // was tapped. Allowed on the cover since the app is on the cover list.
                         (view.context as? android.app.Activity ?: ctx).startActivity(

@@ -2,6 +2,7 @@ package dev.opencover.lock
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Bundle
 import android.provider.Settings
@@ -29,6 +30,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.opencover.COVER_DISPLAY
+import dev.opencover.apps.AppLauncher
 import dev.opencover.ui.LockFace
 import kotlinx.coroutines.delay
 
@@ -39,6 +41,12 @@ fun aodReady(ctx: Context): Boolean = aodReady(
     Settings.System.getInt(ctx.contentResolver, "aod_mode", 0),
     Settings.System.getInt(ctx.contentResolver, "aod_tap_to_show_mode", 1),
 )
+
+fun openSamsungAodSettings(ctx: Context) {
+    listOf("com.samsung.android.app.aodservice.settings.AODSettingsMain",
+        "com.samsung.android.app.aodservice.settings.AODDisplayMode", Settings.ACTION_DISPLAY_SETTINGS)
+        .firstOrNull { action -> runCatching { AppLauncher.startApp(ctx, Intent(action)) }.isSuccess }
+}
 
 /** The phone is asleep with the cover showing Samsung's AOD (so OpenCover's can be drawn over it). */
 fun dozing(interactive: Boolean, coverState: Int): Boolean =

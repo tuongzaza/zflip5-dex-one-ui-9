@@ -8,7 +8,9 @@ import org.junit.Test
 class NavBarTest {
     @Test fun showsOnlyOverSamsungsBarWhenUnlocked() {
         assertTrue(navBarShown(enabled = true, samsungBar = true, locked = false))
-        assertFalse(navBarShown(enabled = true, samsungBar = false, locked = false)) // full-screen app: no bar to cover
+        assertFalse(navBarShown(enabled = true, samsungBar = false, locked = false))
+        assertTrue(navBarShown(enabled = true, samsungBar = false, locked = false, fullScreenApp = true))
+        assertFalse(navBarShown(enabled = true, samsungBar = false, locked = true, fullScreenApp = true))
         assertFalse(navBarShown(enabled = true, samsungBar = true, locked = true))
         assertFalse(navBarShown(enabled = false, samsungBar = true, locked = false))
     }
@@ -37,11 +39,14 @@ class NavBarTest {
         assertEquals(NavButton.RECENTS, barGesture(dy = -60f, dx = 5f, heldMs = 400))
         assertEquals(null, barGesture(dy = -10f, dx = 0f, heldMs = 0))
         assertEquals(null, barGesture(dy = -60f, dx = 120f, heldMs = 0))
+        assertEquals(null, barGesture(dy = -60f, dx = 55f, heldMs = 0))
     }
 
     // From a screen edge, a swipe inward far enough is Back; a short one is nothing.
     @Test fun edgeSwipeInIsBack() {
         assertEquals(true, edgeBack(inward = 80f))
         assertEquals(false, edgeBack(inward = 20f))
+        assertEquals(false, edgeBack(inward = 80f, alongEdge = -90f))
+        assertEquals(true, edgeBack(inward = 80f, alongEdge = -25f))
     }
 }

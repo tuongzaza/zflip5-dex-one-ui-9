@@ -33,6 +33,7 @@ import dev.opencover.home.ClockStyle
 import dev.opencover.lock.LockPrefs
 import dev.opencover.lock.Module
 import dev.opencover.lock.aodReady
+import dev.opencover.lock.openSamsungAodSettings
 import dev.opencover.watcher.CoverAccessibility
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -65,9 +66,15 @@ fun LockSettings(onBack: () -> Unit) {
             }
         }
         Group("Always on display") {
-            SwitchRow("OpenCover AOD",
-                if (aodReady(ctx)) "Shown while the phone sleeps." else "Needs Samsung's Always On Display set to Always, tap to show off. See Setup.",
-                LockPrefs.aod) { LockPrefs.setAod(ctx, it) }
+            Text("Giao diện AOD", color = Color.White, fontSize = 15.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !LockPrefs.aod, onClick = { LockPrefs.setAod(ctx, false) }, label = { Text("Samsung") })
+                FilterChip(selected = LockPrefs.aod, onClick = { LockPrefs.setAod(ctx, true) }, label = { Text("OpenCover") })
+            }
+            NavRow(null, "Cài đặt AOD Samsung", null) { openSamsungAodSettings(ctx) }
+            if (LockPrefs.aod && !aodReady(ctx)) Note("Chọn Luôn hiển thị trong AOD Samsung để OpenCover hoạt động khi máy gập.")
+        }
+        if (LockPrefs.aod) Group("AOD OpenCover") {
             SwitchRow("Black AOD", "Only the clock and modules, without the wallpaper. Saves battery.", LockPrefs.aodBlack) {
                 LockPrefs.setAodBlack(ctx, it)
             }
@@ -91,7 +98,7 @@ fun LockSettings(onBack: () -> Unit) {
                 }
             }
         }
-        Group("Layout") {
+        Group("Bố cục OpenCover") {
             Text("Clock style", color = Color.White, fontSize = 15.sp)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ClockStyle.entries.forEach { s ->

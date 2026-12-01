@@ -52,7 +52,6 @@ import dev.opencover.notify.NotificationStore
 import dev.opencover.notify.shouldShow
 import dev.opencover.ui.LockFace
 import dev.opencover.ui.lockPrivacy
-import dev.opencover.ui.CoverActivity
 import dev.opencover.watcher.CoverAccessibility
 
 /** Show OpenCover's lock screen only when enabled, locked, the cover is on, and nothing but the keyguard is on top. */
@@ -67,18 +66,18 @@ fun topPackage(rootPkg: String?, title: String?, systemUiLabel: String): String?
 fun openOnUnlock(pending: String?, coverActive: Boolean): String? = pending?.takeIf { coverActive }
 
 /**
- * OpenCover's lock screen: a layer of the launcher (CoverActivity shows over Samsung's keyguard), so unlocking just
- * fades the layer away into Home with no app switch. Swipe up hands off to Samsung's PIN.
+ * OpenCover's lock face, shared by Home and the lock window shown above another app.
+ * Swipe up hands off to Samsung's PIN.
  */
 @androidx.compose.runtime.Composable
-fun LockLayer(activity: android.app.Activity) {
+fun LockLayer(activity: android.app.Activity, onUnlocked: () -> Unit) {
     var peek by remember { mutableStateOf(false) }
     // The swipe so far: the face follows it a little and fades, then springs back if it didn't go far enough.
     val drag = remember { androidx.compose.animation.core.Animatable(androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset.VectorConverter) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun unlock() {
         activity.getSystemService(KeyguardManager::class.java).requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() { (activity as? CoverActivity)?.refreshLocked() }
+            override fun onDismissSucceeded() { onUnlocked() }
             override fun onDismissCancelled() { LockScreen.pendingOpen = null }
             override fun onDismissError() { LockScreen.pendingOpen = null }
         })
@@ -158,7 +157,7 @@ object LockScreen {
                 it == AudioManager.MODE_RINGTONE || it == AudioManager.MODE_IN_CALL || it == AudioManager.MODE_IN_COMMUNICATION
             },
         )
-        if (show) AppLauncher.start(ctx, Intent(ctx, CoverActivity::class.java), animate = false) // over Samsung's, at once
+        if (show) AppLauncher.start(ctx, Intent(ctx, CoverLockActivity::class.java), animate = false)
     }
 }
 

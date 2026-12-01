@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import dev.opencover.apps.AppLauncher
 import dev.opencover.keyboard.KeyboardPrefs
 import dev.opencover.media.MediaPrefs
 import dev.opencover.nav.NavPrefs
@@ -36,6 +37,8 @@ private enum class Page { HOME, LOCK, NOTIFICATIONS, NAVIGATION, PHONE, EXPERIME
 
 @Composable
 fun SettingsPanel(
+    standalone: Boolean,
+    onStandalone: (Boolean) -> Unit,
     keepAwake: Boolean,
     popups: Boolean,
     onPopups: (Boolean) -> Unit,
@@ -61,6 +64,16 @@ fun SettingsPanel(
         null -> {}
     }
     SettingsPage("Settings", onBack = onClose) {
+        Group("Màn hình ngoài") {
+            SwitchRow("Launcher độc lập", "Vuốt lên từ Trang chủ để mở ứng dụng trực tiếp qua Samsung.", standalone, onStandalone)
+            if (standalone) NavRow(null, "Chọn ứng dụng trong MultiStar", "Good Lock → I ♡ Galaxy Foldable → Launcher Widget") {
+                AppLauncher.openGoodLock(ctx)
+            }
+            val recordings = remember(ctx) { ctx.packageManager.getLaunchIntentForPackage(AppLauncher.SAMSUNG_VOICE_RECORDER) }
+            if (recordings != null) NavRow(null, "Bản ghi đã lưu", "Mở danh sách bản ghi của Samsung") {
+                runCatching { AppLauncher.startApp(ctx, android.content.Intent(recordings)) }
+            }
+        }
         Group {
             NavRow(Icons.Filled.Home, "Home screen", "Wallpaper, clock, widgets, icons, panels") { page = Page.HOME }
             NavRow(Icons.Filled.Lock, "Lock screen & AOD", "Always on display, lock screen, layout") { page = Page.LOCK }

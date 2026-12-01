@@ -14,9 +14,15 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +30,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,13 +45,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import dev.opencover.apps.AppEntry
 import dev.opencover.apps.AppRepository
+import dev.opencover.apps.CoverAllowList
+import dev.opencover.apps.CoverLauncherPrefs
 import dev.opencover.layout.Item
 import dev.opencover.layout.Layout
 import dev.opencover.layout.addPage
@@ -114,6 +125,8 @@ fun Shell(
     homeRequests: Int,
     quickSettingsRequests: Int,
 ) {
+    val ctx = LocalContext.current
+    var standalone by remember { mutableStateOf(CoverLauncherPrefs.standalone(ctx)) }
     var editing by remember { mutableStateOf(false) }
     var homeEditing by remember { mutableStateOf(false) }
     var overlay by remember { mutableStateOf<Overlay?>(null) }
@@ -130,6 +143,16 @@ fun Shell(
 
     fun closePanel() {
         scope.launch { reveal.animateTo(0f); panel = null }
+    }
+
+    fun showPanel(target: Panel) {
+        panel = target
+        scope.launch { reveal.animateTo(1f) }
+    }
+
+    fun showPage(target: Int) {
+        panel = null
+        scope.launch { reveal.snapTo(0f); pager.scrollToPage(target) }
     }
 
     // Home gesture, unlock or fold: back to a clean Home.
@@ -155,8 +178,24 @@ fun Shell(
     BackHandler(enabled = editing) { editing = false }
     BackHandler(enabled = panel != null) { closePanel() }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-        val heightPx = constraints.maxHeight.toFloat()
+    val showToolbar = !editing && !homeEditing && overlay == null
+    BackHandler(enabled = showToolbar && panel == null && pager.currentPage != HOME_PAGE) { showPage(HOME_PAGE) }
+    val selected = when (panel) {
+        Panel.DRAWER -> CoverTab.APPS
+        Panel.QUICK_SETTINGS -> CoverTab.CONTROLS
+        Panel.MEDIA -> CoverTab.MEDIA
+        null -> when (pager.currentPage) {
+            HOME_PAGE -> CoverTab.HOME
+            NOTIFICATIONS_PAGE -> CoverTab.NOTIFICATIONS
+            else -> CoverTab.APPS
+        }
+    }
+    val toolbarInset = if (showToolbar) CoverToolbarHeight else 0.dp
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(CoverBackdrop)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
+    ) {
+        val heightPx = with(LocalDensity.current) { (maxHeight - toolbarInset).coerceAtLeast(1.dp).toPx() }
         // How far a page or panel covers Home, 0..1: the wallpaper blurs by as much as it is covered.
         val pageAway = minOf(1f, kotlin.math.abs(pager.currentPage + pager.currentPageOffsetFraction - HOME_PAGE))
         val panelOver = if (panel != null && panel != Panel.MEDIA) reveal.value else 0f
@@ -168,8 +207,9 @@ fun Shell(
             crop = dev.opencover.home.Wallpaper.homeCrop, video = dev.opencover.home.Wallpaper.homeVideo,
             modifier = Modifier.blur((dev.opencover.look.LookPrefs.current.blur * covered).dp, BlurredEdgeTreatment.Rectangle),
         )
+        if (covered > 0f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = covered }.background(CoverPanelVeil))
         // A panel slides in over the wallpaper, not over the page under it: fade the page out as it comes.
-        Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - panelOver }) {
+        Column(Modifier.fillMaxSize().padding(top = toolbarInset).graphicsLayer { alpha = 1f - panelOver }) {
             if (editing) {
                 val removed = layoutPageFor(pager.currentPage)?.let { layout.removePage(it) }
                 EditBar(
@@ -190,7 +230,7 @@ fun Shell(
             HorizontalPager(
                 state = pager,
                 userScrollEnabled = !homeEditing, // dragging Home's items must not turn the page
-                modifier = Modifier.weight(1f).pointerInput(editing, homeEditing) {
+                modifier = Modifier.weight(1f).pointerInput(editing, homeEditing, standalone) {
                     if (editing || homeEditing) return@pointerInput
                     var total = 0f
                     val velocity = VelocityTracker()
@@ -207,7 +247,7 @@ fun Shell(
                     ) { change, dy ->
                         total += dy
                         velocity.addPosition(change.uptimeMillis, change.position)
-                        val p = panel ?: panelFor(pager.currentPage, up = total < 0)?.also { panel = it }
+                        val p = panel ?: panelFor(pager.currentPage, up = total < 0, standalone)?.also { panel = it }
                             ?: return@detectVerticalDragGestures
                         change.consume()
                         val shown = if (p.edge == Edge.BOTTOM) -total else total
@@ -237,7 +277,7 @@ fun Shell(
         panel?.let { p ->
             val sign = if (p.edge == Edge.BOTTOM) 1 else -1
             Box(
-                Modifier.fillMaxSize()
+                Modifier.fillMaxSize().padding(top = toolbarInset).clipToBounds()
                     .offset { IntOffset(0, ((1f - reveal.value) * heightPx * sign).roundToInt()) }
                     // Drag back toward the edge to close, wherever the content doesn't scroll itself.
                     .pointerInput(p) {
@@ -257,15 +297,29 @@ fun Shell(
             ) {
                 if (p == Panel.MEDIA) MediaPanel() // album art is its own backdrop; close by swiping down or Back
                 else PanelBackdrop { when (p) {
-                    Panel.DRAWER -> AppDrawer(
-                        apps = apps,
-                        icon = { a.repo.icon(it.pkg, it.activity, it.user) },
-                        onLaunch = { closePanel(); a.launch(it.pkg, it.activity, it.user) },
-                        onAddToHome = { closePanel(); a.addApp(it, layoutPageFor(pager.currentPage) ?: 0) },
-                        onClose = { closePanel() },
-                        hint = "Long-press an app to add it to this page",
-                    )
-                    Panel.QUICK_SETTINGS -> QuickPanel() // close by swiping up or Back
+                    Panel.DRAWER -> {
+                        val entries by CoverAllowList.listedApps.collectAsState()
+                        val listed = remember(standalone, entries, apps) {
+                            entries?.takeIf { standalone }?.let { a.repo.listedOnCover(apps, it) }
+                        }
+                        AppDrawer(
+                            apps = apps,
+                            icon = { a.repo.icon(it.pkg, it.activity, it.user) },
+                            onLaunch = { closePanel(); a.launch(it.pkg, it.activity, it.user) },
+                            onAddToHome = { closePanel(); a.addApp(it, layoutPageFor(pager.currentPage) ?: 0) },
+                            onClose = { closePanel() },
+                            hint = "Long-press an app to add it to this page",
+                            standalone = standalone,
+                            listedOnCover = listed,
+                            onSwipeLeft = { showPage(NOTIFICATIONS_PAGE) },
+                            onSwipeRight = { showPage(HOME_PAGE) },
+                        )
+                    }
+                    Panel.QUICK_SETTINGS -> QuickPanel(onSettings = {
+                        panel = null
+                        overlay = Overlay.Settings
+                        scope.launch { reveal.snapTo(0f) }
+                    })
                     Panel.MEDIA -> {}
                 } }
             }
@@ -282,6 +336,11 @@ fun Shell(
                 )
             }
             Overlay.Settings -> SettingsPanel(
+                standalone = standalone,
+                onStandalone = {
+                    CoverLauncherPrefs.setStandalone(ctx, it)
+                    standalone = it
+                },
                 keepAwake = keepAwake,
                 popups = popups,
                 onPopups = { popups = it; a.setPopups(it) },
@@ -332,6 +391,25 @@ fun Shell(
                 dismissButton = { TextButton(onClick = p.cancel) { Text("Cancel") } },
             )
         }
+        if (showToolbar) CoverToolbar(
+            selected = selected,
+            onSelect = { tab ->
+                when (tab) {
+                    CoverTab.HOME -> showPage(HOME_PAGE)
+                    CoverTab.APPS -> showPanel(Panel.DRAWER)
+                    CoverTab.NOTIFICATIONS -> showPage(NOTIFICATIONS_PAGE)
+                    CoverTab.CONTROLS -> showPanel(Panel.QUICK_SETTINGS)
+                    CoverTab.MEDIA -> showPanel(Panel.MEDIA)
+                }
+            },
+            modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
+                var travel = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { travel = 0f },
+                    onDragEnd = { if (travel >= 32.dp.toPx()) showPanel(Panel.QUICK_SETTINGS) },
+                ) { change, dy -> travel += dy; change.consume() }
+            },
+        )
     }
 }
 

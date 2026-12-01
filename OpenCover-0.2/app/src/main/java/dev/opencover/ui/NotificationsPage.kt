@@ -1,9 +1,12 @@
 package dev.opencover.ui
 
 import android.content.Context
+import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -28,6 +31,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -44,26 +50,53 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.opencover.notify.Note
 import dev.opencover.notify.NotificationStore
 import dev.opencover.notify.ReplyActivity
 import dev.opencover.notify.groupConversations
+import dev.opencover.watcher.NotificationAccess
+import java.util.Date
 
-private val Card = Color(0xFF1E1E1E)
 private val PULL_TO_CLEAR = 72.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsPage(notes: List<Note>) {
     val ctx = LocalContext.current
+    var granted by remember { mutableStateOf(Permissions.notificationAccess(ctx)) }
+    LifecycleResumeEffect(ctx) {
+        granted = Permissions.notificationAccess(ctx)
+        if (granted && !NotificationAccess.connected) NotificationAccess.reconnect(ctx)
+        onPauseOrDispose { }
+    }
     val groups = remember(notes) { groupConversations(notes) }
     var expanded by remember { mutableStateOf(setOf<String>()) }
-    if (groups.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No notifications", color = Color.Gray) }
+    if (!granted || !NotificationAccess.connected || groups.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(52.dp).background(CoverSurface, CircleShape).border(1.dp, CoverStroke, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.NotificationsNone, null, tint = CoverAccent)
+                }
+                when {
+                    !granted -> TextButton(onClick = { NotificationAccess.openSettings(ctx) }) {
+                        Text("Cho phép đọc thông báo", color = CoverAccent)
+                    }
+                    !NotificationAccess.connected -> {
+                        Text("Chưa kết nối dịch vụ thông báo", color = CoverMuted, fontSize = 13.sp)
+                        TextButton(onClick = { NotificationAccess.reconnect(ctx) }) { Text("Kết nối lại", color = CoverAccent) }
+                    }
+                    else -> Text("Không có thông báo", color = CoverMuted, fontSize = 13.sp)
+                }
+            }
+        }
         return
     }
     // Pull down past the threshold and release to clear all, like refreshing a browser page.
@@ -88,35 +121,48 @@ fun NotificationsPage(notes: List<Note>) {
             }
         },
     ) {
-    LazyColumn(
-        // The list slides down with the finger, up to the threshold distance and a bit beyond.
-        Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PULL_TO_CLEAR.toPx() }.padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(groups, key = { it.key }) { c ->
-            val open = c.key in expanded
-            Column(
-                Modifier.fillMaxWidth().swipeRightToDismiss { c.notes.forEach { NotificationStore.dismiss(it.key) } }
-                    .background(Card, RoundedCornerShape(16.dp))
-                    .clickable { expanded = if (open) expanded - c.key else expanded + c.key }
-                    .padding(12.dp),
-            ) {
-                Text(c.title ?: appLabel(ctx, c.pkg), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                if (!open) {
-                    Text(c.latest.text, color = Color.LightGray, fontSize = 13.sp, maxLines = 2)
-                    if (c.notes.size > 1) Text("${c.notes.size} notifications", color = Color.Gray, fontSize = 11.sp)
-                } else c.notes.forEach { key(it.key) { NoteRow(it) } } // swipe state follows the notification
+        LazyColumn(
+            // The list slides down with the finger, up to the threshold distance and a bit beyond.
+            Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PULL_TO_CLEAR.toPx() }.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            items(groups, key = { it.key }) { c ->
+                val open = c.key in expanded
+                val shape = RoundedCornerShape(17.dp)
+                val app = remember(ctx, c.pkg) { appLabel(ctx, c.pkg) }
+                val icon = remember(ctx, c.pkg) { runCatching { ctx.packageManager.getApplicationIcon(c.pkg).toBitmap(64, 64).asImageBitmap() }.getOrNull() }
+                val time = remember(ctx, c.latest.time) { DateFormat.getTimeFormat(ctx).format(Date(c.latest.time)) }
+                Column(
+                    Modifier.fillMaxWidth().swipeRightToDismiss { c.notes.forEach { NotificationStore.dismiss(it.key) } }
+                        .background(CoverSurface, shape).border(1.dp, CoverStroke, shape)
+                        .clickable { expanded = if (open) expanded - c.key else expanded + c.key }
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (icon != null) Image(icon, null, modifier = Modifier.size(30.dp))
+                        else Icon(Icons.Filled.NotificationsNone, null, tint = CoverAccent, modifier = Modifier.size(30.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(app, Modifier.weight(1f), color = CoverAccent, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (c.notes.size > 1) "$time · ${c.notes.size}" else time, color = CoverMuted, fontSize = 10.sp)
+                            }
+                            val title = c.title ?: c.latest.title.ifBlank { app }
+                            Text(title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!open) Text(c.latest.text, color = CoverMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (open) c.notes.forEach { key(it.key) { NoteRow(it) } }
+                }
             }
         }
     }
-}
 }
 
 @Composable
 private fun NoteRow(n: Note) {
     val ctx = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().swipeRightToDismiss { NotificationStore.dismiss(n.key) }.background(Card)
+        Modifier.fillMaxWidth().swipeRightToDismiss { NotificationStore.dismiss(n.key) }
             .clickable { if (!NotificationStore.open(ctx, n.key)) toast(ctx, "Couldn't open on the cover screen") }
             .padding(vertical = 6.dp),
     ) {

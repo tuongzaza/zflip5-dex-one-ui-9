@@ -2,6 +2,7 @@ package dev.opencover.ui
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import dev.opencover.home.HomePrefs
 import dev.opencover.lock.LockPrefs
 import dev.opencover.lock.aodReady
+import dev.opencover.lock.openSamsungAodSettings
 import dev.opencover.phone.RotationFeature
 import dev.opencover.home.Weather
 import dev.opencover.COVER_DISPLAY
@@ -176,7 +178,9 @@ class CoverActivity : ComponentActivity() {
         val actions = LauncherActions(
             repo = repo,
             widgets = widgets,
-            launch = { pkg, activity, user ->
+            launch = launchApp@{ pkg, activity, user ->
+                if (pkg == AppLauncher.SAMSUNG_VOICE_RECORDER && user == repo.serial(android.os.Process.myUserHandle()) &&
+                    startVoiceRecorder()) return@launchApp
                 // Step aside before a banking app checks for accessibility services.
                 if (pkg in BankingMode.apps(this)) BankingMode.pause(this, pkg)
                 // A card grows out of where it was tapped (an icon-sized spot around the touch) to fill the screen, with the
@@ -233,7 +237,7 @@ class CoverActivity : ComponentActivity() {
                     .windowInsetsPadding(ComposeWindowInsets.displayCutout.only(WindowInsetsSides.Top))) {
                 Crossfade(locked, animationSpec = tween(260), label = "lock") { isLocked ->
                     when {
-                        isLocked && LockPrefs.lockScreen -> LockLayer(this@CoverActivity)
+                        isLocked && LockPrefs.lockScreen -> LockLayer(this@CoverActivity, onUnlocked = ::refreshLocked)
                         isLocked -> Box(Modifier.fillMaxSize().background(Color.Black)) // not shown over the keyguard then
                         required && !showSetup -> Entrance(motion.value) { Shell(layout, apps, actions, prompt, Wallpaper.homeStill, homeRequests, quickSettingsRequests) }
                         pickingBanking -> {
@@ -326,21 +330,15 @@ class CoverActivity : ComponentActivity() {
             Permissions.accessibility(this)) { openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
         SetupStep("Display over other apps (required)", "Keeps the cover screen awake when you ask",
             Permissions.overlay(this)) { openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, withPackage = true) },
-        // Off on a fresh install (the AOD keeps the cover dimly lit); one tap turns both on, then Samsung's step shows.
-        SetupStep("OpenCover AOD and lock screen (recommended)", "OpenCover's clock while the phone sleeps, and its lock screen. Tap to turn both on; change them in Settings > Lock screen & AOD",
-            LockPrefs.aod && LockPrefs.lockScreen) {
-            LockPrefs.setAod(this, true)
+        SetupStep("OpenCover lock screen (optional)", "Use OpenCover's lock screen. Choose the AOD separately in Lock screen & AOD.",
+            LockPrefs.lockScreen) {
             LockPrefs.setLockScreen(this, true)
             dev.opencover.watcher.CoverAccessibility.instance?.refreshScope()
             applyLockScreen()
         },
         if (!LockPrefs.aod) null else SetupStep("Samsung AOD set to Always (for OpenCover AOD)",
             "Always On Display: Always (not Tap to show). OpenCover draws over it. Tap to choose Always.", aodReady(this)) {
-            // Samsung's "When to show" page, on the cover (its app is on the cover list, see CoverAllowList). Apps can't
-            // write these settings themselves, even with secure settings.
-            listOf("com.samsung.android.app.aodservice.settings.AODDisplayMode",
-                "com.samsung.android.app.aodservice.settings.AODSettingsMain", Settings.ACTION_DISPLAY_SETTINGS)
-                .firstOrNull { runCatching { AppLauncher.startApp(this, Intent(it)) }.isSuccess }
+            openSamsungAodSettings(this)
         },
         SetupStep("Ignore battery optimization (recommended)", "Stops Android from putting OpenCover to sleep",
             Permissions.battery(this)) { openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, withPackage = true) },
@@ -348,15 +346,12 @@ class CoverActivity : ComponentActivity() {
             Permissions.usage(this)) { openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS, withPackage = true) },
         SetupStep("Notification access (recommended)", "Cover notifications, pop-ups, media player and edge lighting",
             Permissions.notificationAccess(this)) {
-            AppLauncher.start(this, Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
-                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-                ComponentName(this, NotificationAccess::class.java).flattenToString(),
-            ))
+            NotificationAccess.openSettings(this)
         },
         SetupStep("Banking apps (recommended)", "Banking apps and other apps that refuse to run while accessibility is on: pick them and OpenCover steps aside while they're open",
             BankingMode.apps(this).isNotEmpty()) { pickingBanking = true },
         SetupStep("Secure settings (recommended)",
-            "Lets every app open on the cover without Shizuku, and banking apps resume. Run once on a computer: adb shell pm grant dev.opencover android.permission.WRITE_SECURE_SETTINGS",
+            "Automatically adds apps to MultiStar. You can also select apps in the Launcher Widget without this permission.",
             BankingMode.canResume(this)) {},
         SetupStep("Shizuku (optional)",
             if (!ShizukuShell.installed(this)) "Wi-Fi, Bluetooth, data and other tiles. Install Shizuku, see README"
@@ -439,6 +434,12 @@ class CoverActivity : ComponentActivity() {
 
     @Deprecated("Widget flows need startActivityForResult with display options")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_VOICE_RECORDING) {
+            if (resultCode == RESULT_OK && data?.data != null) {
+                Toast.makeText(this, "Đã lưu bản ghi âm", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         if (requestCode == REQ_DESK_WALLPAPER) {
             val uri = data?.data
             if (resultCode == RESULT_OK && uri != null) {
@@ -462,6 +463,19 @@ class CoverActivity : ComponentActivity() {
             return
         }
         if (!widgets.onResult(requestCode, resultCode)) super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    /** Samsung's main recording list hides its record button in cover compatibility mode. */
+    private fun startVoiceRecorder(): Boolean {
+        val record = Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION).setPackage(AppLauncher.SAMSUNG_VOICE_RECORDER)
+        return try {
+            startActivityForResult(record, REQ_VOICE_RECORDING, AppLauncher.options())
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     // Every launch through AppLauncher.start (Home gesture, unlock, fold) lands here: go to Home.
@@ -567,6 +581,7 @@ class CoverActivity : ComponentActivity() {
         private const val CELL_H_DP = 84
         private const val REQ_WALLPAPER = 21
         private const val REQ_DESK_WALLPAPER = 22
+        private const val REQ_VOICE_RECORDING = 23
     }
 }
 
