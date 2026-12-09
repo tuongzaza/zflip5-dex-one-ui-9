@@ -1,6 +1,6 @@
 # Setting up OpenCover
 
-For the Galaxy Z Flip 5 on One UI 8 (Android 16). Most of it is done once; step 6 is repeated after every reboot, and only if you use Shizuku.
+For the Galaxy Z Flip 5 on One UI 8 (Android 16). Most of the setup is done once. The optional rotation service and Shizuku need to be started again after a phone reboot.
 
 ## What you need
 - The OpenCover APK (`OpenCover-<version>.apk` from the GitHub releases).
@@ -57,6 +57,22 @@ Android ends Shizuku on every reboot, and without root it can't start itself. St
   ```
 
 The first time, allow OpenCover in Shizuku. Its permission dialog opens on the inner screen, so allow it from the cover instead: open Shizuku on the cover > Authorized applications > turn on OpenCover.
+
+## Cover rotation without Shizuku
+
+Connect the phone to Wi-Fi and go to **OpenCover > Settings > Phone & display > Khởi động trên điện thoại**.
+
+1. Tap **Ghép đôi**, then open **Tùy chọn nhà phát triển > Gỡ lỗi không dây** in Android Settings. Enable Wireless debugging and select **Ghép đôi thiết bị bằng mã**.
+2. Enter the six-digit code in the OpenCover notification while Android's pairing dialog is open.
+3. Return to OpenCover and tap **Khởi động**. After a reboot, tap **Khởi động** again. Android remembers the pairing unless it is removed.
+
+To start the service from a computer instead, connect the phone over USB or Wi-Fi and run this from the OpenCover project folder in PowerShell:
+
+```powershell
+.\scripts\start-cover-rotation.ps1
+```
+
+If ADB sees more than one device, pass `-Serial` with the entry from `adb devices`. Once the service is running, tap **Tự xoay** in OpenCover's Quick Settings or choose an angle in **Settings > Phone & display > Cover rotation**. Auto rotation also needs OpenCover's Accessibility service from step 3.
 
 ## Desktop on a monitor (experimental)
 With Shizuku running, turn on Settings > Experimental > Desktop on external monitor. Plug the phone into a USB-C monitor (a hub with HDMI and USB works), with a USB mouse and keyboard on the hub: the monitor gets Samsung's DeX desktop while the phone stays free.

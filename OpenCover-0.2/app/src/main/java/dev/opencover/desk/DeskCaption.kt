@@ -67,7 +67,7 @@ internal class DeskCaption(
                 false
             }
         }
-        button("×", "Đóng cửa sổ") { action { Desk.close(window.task); null } }
+        button("×", "Đóng cửa sổ") { Desk.confirmClose(window.task) }.setTextColor(0xffffadad.toInt())
         row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) { attached = false }

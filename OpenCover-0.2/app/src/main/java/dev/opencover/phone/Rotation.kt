@@ -8,7 +8,7 @@ import dev.opencover.COVER_DISPLAY
  * the user rotation once the cover is fixed to it.
  */
 fun holdRotation(rotation: Int): String =
-    "cmd window fixed-to-user-rotation -d $COVER_DISPLAY enabled; cmd window user-rotation -d $COVER_DISPLAY lock $rotation"
+    "cmd window fixed-to-user-rotation -d $COVER_DISPLAY enabled && cmd window user-rotation -d $COVER_DISPLAY lock $rotation"
 
 /** Clockwise quarter turns after [turns]: 0 -> 1 -> 2 -> 3 -> 0. */
 fun nextTurns(turns: Int): Int = (turns + 1) % 4

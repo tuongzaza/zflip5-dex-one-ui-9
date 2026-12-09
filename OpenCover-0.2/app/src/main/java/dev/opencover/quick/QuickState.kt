@@ -82,6 +82,7 @@ object QuickState {
 
     fun granted(ctx: Context): Set<Need> = buildSet {
         if (ShizukuShell.allowed()) add(Need.SHIZUKU)
+        if (RotationFeature.available()) add(Need.COVER_ROTATION)
         if (ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) add(Need.SECURE_SETTINGS)
         // Apps with notification access also get Do Not Disturb access.
         if (ctx.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted) add(Need.NOTIFICATION_ACCESS)
@@ -98,6 +99,7 @@ object QuickState {
         val r = ctx.contentResolver
         return when (tile) {
             Tile.WALLPAPER -> false
+            Tile.INNER_TOUCH -> dev.opencover.watcher.InnerTouchGuard.enabled.value
             Tile.PHONE_MODE -> dev.opencover.desk.Desk.running && dev.opencover.desk.Desk.phoneTouchpad(ctx)
             Tile.WIFI -> ctx.getSystemService(WifiManager::class.java).isWifiEnabled
             Tile.BLUETOOTH -> Settings.Global.getInt(r, Settings.Global.BLUETOOTH_ON, 0) != 0
@@ -137,15 +139,22 @@ object QuickState {
         else -> Ringer.RING
     }
 
-    /** Blocking (Shizuku); call off the main thread. Returns a hint when it couldn't switch. */
+    /** Shizuku tiles are blocking. The rotation tile is handled on the main thread. */
     fun toggle(ctx: Context, tile: Tile): String? {
+        if (tile == Tile.ROTATION) return RotationFeature.toggleAuto(ctx).also { if (it == null) bump() }
+        if (tile == Tile.INNER_TOUCH) {
+            if (dev.opencover.watcher.CoverAccessibility.instance == null) return "Bật Trợ năng cho OpenCover."
+            val guard = dev.opencover.watcher.InnerTouchGuard
+            guard.set(!guard.enabled.value)
+            bump()
+            return null
+        }
         val has = granted(ctx)
         if (!usable(tile.need, has)) return when (tile.need) {
             Need.SHIZUKU -> if (ShizukuShell.running()) { ShizukuShell.request(); "Allow OpenCover in Shizuku" } else "Start Shizuku"
             Need.LATER -> "Coming in a later update"
             else -> "Grant in Setup"
         }
-        if (tile == Tile.ROTATION) return RotationFeature.toggleAuto(ctx)
         val on = isOn(ctx, tile) ?: return "Not on this phone"
         val r = ctx.contentResolver
         val ok = try {
@@ -165,6 +174,7 @@ object QuickState {
                 }
                 Tile.PHONE_MODE -> { dev.opencover.desk.PhoneModeActivity.open(ctx); true }
                 Tile.ROTATION -> false // handled above
+                Tile.INNER_TOUCH -> false // handled above
                 Tile.LOCATION -> Settings.Secure.putInt(r, Settings.Secure.LOCATION_MODE,
                     if (on) Settings.Secure.LOCATION_MODE_OFF else Settings.Secure.LOCATION_MODE_HIGH_ACCURACY)
                 Tile.SOUND -> {

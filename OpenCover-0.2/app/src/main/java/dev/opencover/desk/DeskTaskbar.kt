@@ -38,6 +38,7 @@ class DeskTaskbar(private val ctx: Context, private val displayId: Int) {
     private var shownLocked = false
     private var popup: PopupMenu? = null
     private val captions = mutableMapOf<Int, DeskCaption>()
+    private val keyboard = DeskKeyboard(ctx, displayId)
 
     fun start() {
         row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -77,7 +78,7 @@ class DeskTaskbar(private val ctx: Context, private val displayId: Int) {
         stopped = true
         bg.removeCallbacksAndMessages(null)
         thread.quitSafely()
-        main.post { popup?.dismiss(); captions.values.forEach { it.stop() }; captions.clear(); if (added) runCatching { wm.removeView(row) }; added = false }
+        main.post { keyboard.hide(); popup?.dismiss(); captions.values.forEach { it.stop() }; captions.clear(); if (added) runCatching { wm.removeView(row) }; added = false }
     }
 
     // ponytail: polls the window list a few times a second; a task-stack listener if this ever shows up in battery use.
@@ -99,6 +100,7 @@ class DeskTaskbar(private val ctx: Context, private val displayId: Int) {
     private fun show(windows: List<Desk.Window>) {
         val locked = wctx.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
         if (locked) {
+            keyboard.hide()
             popup?.dismiss()
             shownLocked = true; shown = emptyList(); row.removeAllViews()
             return
@@ -107,6 +109,18 @@ class DeskTaskbar(private val ctx: Context, private val displayId: Int) {
         shownLocked = false
         shown = windows
         row.removeAllViews()
+        fun control(symbol: String, label: String, click: () -> Unit) {
+            row.addView(android.widget.TextView(wctx).apply {
+                text = symbol; textSize = 20f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                contentDescription = label; tooltipText = label
+                setBackgroundColor(0xaa202333.toInt())
+                setOnClickListener { click() }
+            }, LinearLayout.LayoutParams(42, BAR_PX))
+        }
+        control("▤", "Cửa sổ gần đây") { Desk.openRecents(ctx) }
+        control("⌨", "Bàn phím ảo") { keyboard.toggle() }
+        control("⚙", "Cài đặt Desk") { DeskSettingsActivity.show(ctx) }
+        control("?", "Trợ giúp Desk") { DeskSettingsActivity.show(ctx, help = true) }
         val pm = wctx.packageManager
         windows.forEach { w ->
             row.addView(FrameLayout(wctx).apply {
@@ -163,7 +177,7 @@ class DeskTaskbar(private val ctx: Context, private val displayId: Int) {
             item("Một phần ba bên trái") { Desk.snap(window.task, 3, 0) }
             item("Một phần ba ở giữa") { Desk.snap(window.task, 3, 1) }
             item("Một phần ba bên phải") { Desk.snap(window.task, 3, 2) }
-            item("Đóng cửa sổ") { Desk.close(window.task); null }
+            menu.menu.add("Đóng cửa sổ").setOnMenuItemClickListener { Desk.confirmClose(window.task); true }
         }
         menu.setOnDismissListener { if (popup === menu) popup = null }
         menu.show()

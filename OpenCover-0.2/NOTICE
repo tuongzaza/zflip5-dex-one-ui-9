@@ -11,3 +11,8 @@ dictionaries/en_GB_wordlist.combined.gz, Copyright The Android Open Source Proje
 licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
 Changes: entries flagged offensive or non-word removed; cut to the 50,000 most frequent words;
 rewritten as "word<TAB>frequency" lines by tools/make_wordlist.py.
+
+Wireless debugging activation uses libadb-android (https://github.com/MuntashirAkon/libadb-android),
+by Muntashir Al-Islam, available under GPL-3.0-or-later or Apache-2.0, with spake2-java
+(https://github.com/MuntashirAkon/spake2-java) and Conscrypt (https://github.com/google/conscrypt).
+Bouncy Castle (https://www.bouncycastle.org/) generates OpenCover's ADB identity certificate.

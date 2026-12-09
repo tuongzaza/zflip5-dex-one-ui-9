@@ -40,11 +40,47 @@ object CoverAllowList {
         } else handler.postDelayed({ start(app) }, 5_000)
     }
 
-    private fun granted(ctx: Context) =
+    fun granted(ctx: Context) =
         ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("cover-apps", Context.MODE_PRIVATE)
+    fun allowAll(ctx: Context) = prefs(ctx).getBoolean("all", true)
+
+    @Synchronized fun setAllowAll(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean("all", enabled).apply()
+        if (enabled) sync(ctx)
+    }
+
+    @Synchronized fun setAllowed(ctx: Context, pkg: String, user: UserHandle, enabled: Boolean): Boolean {
+        if (!granted(ctx)) return false
+        val entry = "$pkg,${userId(user)}"
+        val repo = Settings.Secure.getString(ctx.contentResolver, KEY) ?: return false
+        val list = coverList(repo) ?: return false
+        return put(ctx, repo, list, if (enabled) list + entry else list - entry)
+    }
+
+    @Synchronized fun restore(ctx: Context): Boolean {
+        if (!granted(ctx)) return false
+        val repo = Settings.Secure.getString(ctx.contentResolver, KEY) ?: return false
+        val current = coverList(repo) ?: return false
+        val original = prefs(ctx).getString("original", null) ?: return false
+        prefs(ctx).edit().putBoolean("all", false).apply()
+        return put(ctx, repo, current, original.split(';').filter { it.isNotEmpty() })
+    }
+
+    private fun put(ctx: Context, repo: String, current: List<String>, entries: List<String>): Boolean {
+        if (!prefs(ctx).contains("original")) prefs(ctx).edit().putString("original", current.joinToString(";")).apply()
+        val slots = repo.split('/').toMutableList()
+        val next = entries.distinct()
+        if (next == current) return true
+        slots[25] = next.joinToString(";").ifEmpty { "0" }
+        return runCatching { Settings.Secure.putString(ctx.contentResolver, KEY, slots.joinToString("/")) }
+            .getOrDefault(false).also { if (it) apps.value = next.toSet() }
+    }
+
     /** Adds every launchable app, for every profile. */
-    fun sync(ctx: Context) {
+    @Synchronized fun sync(ctx: Context) {
+        if (!allowAll(ctx) || !granted(ctx)) return
         val launcher = ctx.getSystemService(LauncherApps::class.java)
         val entries = ctx.getSystemService(UserManager::class.java).userProfiles.flatMap { user ->
             launcher.getActivityList(null, user).map { "${it.componentName.packageName},${userId(user)}" }
@@ -75,7 +111,7 @@ object CoverAllowList {
         })
         refresh()
         app.getSystemService(LauncherApps::class.java).registerCallback(object : LauncherApps.Callback() {
-            override fun onPackageAdded(pkg: String, user: UserHandle) = add(app, listOf("$pkg,${userId(user)}"))
+            override fun onPackageAdded(pkg: String, user: UserHandle) { add(app, listOf("$pkg,${userId(user)}")) }
             override fun onPackageRemoved(pkg: String, user: UserHandle) {}
             override fun onPackageChanged(pkg: String, user: UserHandle) {}
             override fun onPackagesAvailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) {}
@@ -83,12 +119,11 @@ object CoverAllowList {
         }, Handler(Looper.getMainLooper()))
     }
 
-    private fun add(ctx: Context, entries: List<String>) {
+    @Synchronized private fun add(ctx: Context, entries: List<String>) {
+        if (!allowAll(ctx) || !granted(ctx)) return
         val now = Settings.Secure.getString(ctx.contentResolver, KEY) ?: return
-        val next = withCoverApps(now, entries) ?: return
-        runCatching { Settings.Secure.putString(ctx.contentResolver, KEY, next) }
-            .onSuccess { Log.i("CoverAllowList", "added to the cover list") }
-            .onFailure { Log.w("CoverAllowList", "couldn't write the cover list", it) }
+        val current = coverList(now) ?: return
+        if (!put(ctx, now, current, current + entries)) Log.w("CoverAllowList", "couldn't write the cover list")
     }
 
     // UserHandle's id is hidden API; its toString is "UserHandle{<id>}".

@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -21,11 +22,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,7 +45,6 @@ internal val CoverBackdrop = Brush.linearGradient(
 internal val CoverPanelVeil = Brush.linearGradient(
     listOf(Color(0xC3132C39), Color(0xE6121B2F), Color(0xC3342948)),
 )
-private val ToolbarBackdrop = Brush.horizontalGradient(listOf(Color(0xF0142E3A), Color(0xEB1A2336)))
 internal val CoverToolbarHeight = 56.dp
 
 internal enum class CoverTab(val title: String, val icon: ImageVector) {
@@ -55,16 +58,21 @@ internal enum class CoverTab(val title: String, val icon: ImageVector) {
 @Composable
 internal fun CoverToolbar(selected: CoverTab, onSelect: (CoverTab) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.background(ToolbarBackdrop).padding(horizontal = 12.dp, vertical = 5.dp),
+        modifier.padding(horizontal = 12.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             selected.title, Modifier.weight(1f), color = Color.White, fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 6f)),
         )
-        val shape = RoundedCornerShape(24.dp)
-        Row(Modifier.clip(shape).background(CoverSurface).border(1.dp, CoverStroke, shape).padding(2.dp)) {
+        val menuShape = RoundedCornerShape(percent = 50)
+        Row(
+            Modifier.background(CoverSurface.copy(alpha = 0.21f), menuShape)
+                .border(1.dp, CoverStroke.copy(alpha = 0.65f), menuShape)
+                .padding(2.dp),
+        ) {
             for (tab in CoverTab.entries) {
                 val active = tab == selected
                 Box(
@@ -73,6 +81,8 @@ internal fun CoverToolbar(selected: CoverTab, onSelect: (CoverTab) -> Unit, modi
                         .selectable(active, role = Role.Tab, onClick = { onSelect(tab) }),
                     contentAlignment = Alignment.Center,
                 ) {
+                    if (!active) Icon(tab.icon, null, tint = Color.Black.copy(alpha = 0.8f),
+                        modifier = Modifier.size(19.dp).offset(y = 1.dp).blur(1.dp))
                     Icon(tab.icon, tab.title, tint = if (active) Color(0xFF0F2B25) else CoverMuted, modifier = Modifier.size(19.dp))
                 }
             }

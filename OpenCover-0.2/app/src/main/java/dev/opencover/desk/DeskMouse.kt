@@ -4,6 +4,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
 import android.view.InputEvent
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -127,6 +129,35 @@ class DeskMouse(
     fun touchpad(dx: Float, dy: Float, pressed: Int, scroll: Float) {
         if (!running || !dx.isFinite() || !dy.isFinite() || !scroll.isFinite() || pressed !in 0..2) return
         sourceFrame(0, dx.toInt().coerceIn(-4096, 4096), dy.toInt().coerceIn(-4096, 4096), scroll.coerceIn(-20f, 20f), pressed)
+    }
+
+    @Synchronized
+    fun browserPointer(px: Float, py: Float, pressed: Int, wheel: Float) {
+        if (!running || locked || px !in 0f..1f || py !in 0f..1f || pressed !in 0..3 || !wheel.isFinite()) return
+        sourceFrame(-1, (px * (w - 1) - x).toInt(), (py * (h - 1) - y).toInt(), wheel.coerceIn(-12f, 12f), pressed)
+    }
+
+    @Synchronized
+    fun browserKey(key: String) {
+        if (!running || locked) return
+        val code = when (key) {
+            "Backspace" -> KeyEvent.KEYCODE_DEL
+            "Enter" -> KeyEvent.KEYCODE_ENTER
+            "Tab" -> KeyEvent.KEYCODE_TAB
+            "ArrowLeft" -> KeyEvent.KEYCODE_DPAD_LEFT
+            "ArrowRight" -> KeyEvent.KEYCODE_DPAD_RIGHT
+            "ArrowUp" -> KeyEvent.KEYCODE_DPAD_UP
+            "ArrowDown" -> KeyEvent.KEYCODE_DPAD_DOWN
+            else -> null
+        }
+        val events = if (code != null) arrayOf(KeyEvent(KeyEvent.ACTION_DOWN, code), KeyEvent(KeyEvent.ACTION_UP, code))
+            else key.singleOrNull()?.takeIf { it in ' '..'~' }?.let { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(charArrayOf(it)) }
+        if (events == null) return
+        runCatching {
+            val setKeyDisplay = KeyEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+            onPress()
+            for (event in events) { setKeyDisplay.invoke(event, displayId); inject.invoke(im, event, 0) }
+        }.onFailure { Log.w(TAG, "couldn't send key to desktop", it) }
     }
 
     /** One report from the mouse: move, then buttons, then wheel. */

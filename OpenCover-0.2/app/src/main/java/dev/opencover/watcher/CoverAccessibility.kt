@@ -34,7 +34,6 @@ import dev.opencover.lock.dozing
 import dev.opencover.phone.Fold
 import dev.opencover.phone.PhonePrefs
 import dev.opencover.phone.RotationFeature
-import dev.opencover.quick.ShizukuShell
 import dev.opencover.keyboard.OverlayKeyboard
 import dev.opencover.ui.CoverActivity
 
@@ -57,7 +56,7 @@ class CoverAccessibility : AccessibilityService() {
 
     fun syncAutoRotation() {
         val displays = getSystemService(DisplayManager::class.java)
-        val shouldSense = PhonePrefs(this).coverAutoRotation && ShizukuShell.allowed() &&
+        val shouldSense = PhonePrefs(this).coverAutoRotation && RotationFeature.available() &&
             displays.getDisplay(COVER_DISPLAY)?.state == Display.STATE_ON &&
             displays.getDisplay(Display.DEFAULT_DISPLAY)?.state != Display.STATE_ON &&
             orientation.canDetectOrientation()
@@ -90,7 +89,7 @@ class CoverAccessibility : AccessibilityService() {
             // The navigation bar hides while locked and is redrawn on window changes, but unlocking can finish after the
             // last one: redraw it once things have settled, so it doesn't stay hidden until the next change.
             if (i.action == Intent.ACTION_USER_PRESENT || i.action == Intent.ACTION_SCREEN_ON)
-                listOf(300L, 1_000L).forEach { handler.postDelayed({ updateNavBar() }, it) }
+                listOf(300L, 1_000L).forEach { handler.postDelayed({ updateNavBar(); InnerTouchGuard.sync(this@CoverAccessibility) }, it) }
         }
     }
 
@@ -119,7 +118,20 @@ class CoverAccessibility : AccessibilityService() {
         // Shizuku state does not survive a reboot, and after one Shizuku starts later than this service: redo it
         // whenever Shizuku comes up (sticky: also right now if it already is).
         rikka.shizuku.Shizuku.addBinderReceivedListenerSticky(shizukuUp, handler)
+        rikka.shizuku.Shizuku.addBinderDeadListener(shizukuDown, handler)
         getSystemService(android.hardware.display.DisplayManager::class.java).registerDisplayListener(coverTurned, handler)
+        rotationBackendChanged()
+        dev.opencover.desk.Desk.displaysChanged(this)
+        runCatching {
+            getSystemService(android.net.ConnectivityManager::class.java).registerNetworkCallback(
+                android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(), wifi)
+        }
+    }
+
+    private val wifi = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            handler.postDelayed({ if (instance === this@CoverAccessibility) dev.opencover.desk.Desk.displaysChanged(this@CoverAccessibility) }, 2_000)
+        }
     }
 
     /** The cover turned (an app's rotation, or an app switching between landscape and portrait): the bar moves too. */
@@ -127,6 +139,7 @@ class CoverAccessibility : AccessibilityService() {
         override fun onDisplayChanged(id: Int) {
             if (id == COVER_DISPLAY || id == Display.DEFAULT_DISPLAY) {
                 syncAutoRotation()
+                InnerTouchGuard.sync(this@CoverAccessibility)
                 dev.opencover.desk.PhoneModeActivity.moveIfNeeded(this@CoverAccessibility)
             }
             if (id == COVER_DISPLAY) updateNavBar()
@@ -139,24 +152,35 @@ class CoverAccessibility : AccessibilityService() {
     private val shizukuUp = rikka.shizuku.Shizuku.OnBinderReceivedListener {
         // Only re-hold the fold state: a reset while awake locks the phone.
         if (PhonePrefs(this).keepCoverOn) Fold.apply(this)
-        val prefs = PhonePrefs(this)
-        if (prefs.rotationResetPending) RotationFeature.resetToDefault(this)
-        else if (prefs.hasCoverRotation) RotationFeature.applyCoverRotation(this)
-        syncAutoRotation()
+        rotationBackendChanged()
         dev.opencover.desk.Desk.displaysChanged(this) // a monitor was already plugged in, waiting for Shizuku
     }
 
+    private val shizukuDown = rikka.shizuku.Shizuku.OnBinderDeadListener { syncAutoRotation() }
+
+    internal fun rotationBackendChanged() {
+        syncAutoRotation()
+        if (!RotationFeature.available()) return
+        val prefs = PhonePrefs(this)
+        if (prefs.rotationResetPending) RotationFeature.resetToDefault(this)
+        else if (prefs.hasCoverRotation || prefs.rotations.isNotEmpty()) RotationFeature.applyCoverRotation(this)
+    }
+
     override fun onDestroy() {
+        if (instance === this) instance = null
+        InnerTouchGuard.set(false)
+        runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(wifi) }
+        dev.opencover.desk.Desk.stop()
         if (sensingRotation) orientation.disable()
         sensingRotation = false
         RotationFeature.clearOrientation()
         rikka.shizuku.Shizuku.removeBinderReceivedListener(shizukuUp)
+        rikka.shizuku.Shizuku.removeBinderDeadListener(shizukuDown)
         getSystemService(android.hardware.display.DisplayManager::class.java).unregisterDisplayListener(coverTurned)
         NavBar.hide()
         runCatching { unregisterReceiver(dreams) }
         AodOverlay.hide()
         keyboard?.hide()
-        instance = null
         super.onDestroy()
     }
 
@@ -171,7 +195,7 @@ class CoverAccessibility : AccessibilityService() {
         val typing = KeyboardPrefs.enabled(this)
         if (typing && keyboard == null) keyboard = OverlayKeyboard(this)
         if (!typing) keyboard?.hide()
-        serviceInfo = serviceInfo.apply {
+        serviceInfo = (serviceInfo ?: return).apply {
             // A turned app needs its windows seen from every app; screen content is still never read.
             // Window-change events (top edge, our navigation bar) only arrive with every app in scope.
             packageNames = if (dev.opencover.desk.Desk.running || topEdge || nav || KeepOnCover.enabled(this@CoverAccessibility) || PhonePrefs(this@CoverAccessibility).hasRotations) null
@@ -186,6 +210,9 @@ class CoverAccessibility : AccessibilityService() {
             flags = (if (topEdge || LockPrefs.lockScreen || nav) flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             else flags and AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS.inv()).let {
                 if (typing) it or AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR else it and AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR.inv()
+            }.let {
+                if (InnerTouchGuard.enabled.value) it or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                else it and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
             }
         }
     }
@@ -236,11 +263,14 @@ class CoverAccessibility : AccessibilityService() {
         if (pkg != null && KeepOnCover.onWindow(this, event.displayId, pkg, event.className?.toString().orEmpty())) return
         if (event.displayId == COVER_DISPLAY && pkg != null) when (pkg) {
             packageName -> {} // OpenCover's overlays; CoverActivity uprights itself
-            "com.android.systemui" -> if (event.className?.toString() == SAMSUNG_COVER_HOME) RotationFeature.upright(this)
+            "com.android.systemui" -> Unit
             imePackage() -> {} // the keyboard opens over the app; it must not turn the cover back upright
             else -> {
+                val samsungRecents = pkg == dev.opencover.nav.RECENTS_PACKAGE &&
+                    event.className?.toString() == dev.opencover.nav.RECENTS_ACTIVITY
+                if (!samsungRecents) dev.opencover.ui.CoverRecentsActivity.record(pkg)
                 // An app in the background still reports its window when the cover's density changes: only one in front counts.
-                if (dev.opencover.ui.CoverActivity.current == null) RotationFeature.onWindow(this, pkg)
+                if (!samsungRecents && dev.opencover.ui.CoverActivity.current == null) RotationFeature.onWindow(this, pkg)
                 CallStore.otherWindow(this, pkg)
             }
         }
@@ -248,8 +278,34 @@ class CoverAccessibility : AccessibilityService() {
             BankingMode.pause(this, pkg) // opened some other way than from OpenCover
             return
         }
-        if (event.displayId != COVER_DISPLAY || CoverWatcher.paused) return
-        if (event.className?.toString() != SAMSUNG_COVER_HOME) return
+        if (event.displayId == COVER_DISPLAY && event.className?.toString() == SAMSUNG_COVER_HOME) {
+            onSamsungHome(event.windowId)
+        }
+    }
+
+    private fun onSamsungHome(windowId: Int) {
+        val canReadWindows = serviceInfo.flags and AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS != 0
+        if (!canReadWindows) {
+            openLauncherFromSamsungHome()
+            return
+        }
+        // One UI reports its home window underneath Recents too. Only redirect when Home has focus.
+        windowAsk.execute {
+            val homeHasFocus = runCatching {
+                windowsOnAllDisplays[COVER_DISPLAY].orEmpty().any {
+                    it.id == windowId && it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+                }
+            }.getOrDefault(false)
+            if (homeHasFocus) handler.post {
+                if (instance === this) openLauncherFromSamsungHome()
+            }
+        }
+    }
+
+    private fun openLauncherFromSamsungHome() {
+        if (dev.opencover.ui.CoverRecentsActivity.showing) return
+        RotationFeature.upright(this)
+        if (CoverWatcher.paused) return
         // Mirroring brings Samsung's cover home up while it switches the phone open; the mirror goes on top of it.
         if (dev.opencover.mirror.MirrorService.instance != null) return
         // Samsung's cover home also sits behind the lock screen; redirecting there fights the
@@ -272,7 +328,10 @@ class CoverAccessibility : AccessibilityService() {
         if (!navAsked.compareAndSet(false, true)) return // one already on its way: it reads the latest windows
         windowAsk.execute {
             navAsked.set(false)
-            val bar = NavBar.samsungBar(this)
+            val displays = getSystemService(DisplayManager::class.java)
+            val rotation = displays.getDisplay(COVER_DISPLAY)?.rotation ?: return@execute
+            val metrics = NavBar.coverMetrics(this)
+            val bar = NavBar.samsungBar(this, rotation, metrics)
             val keyboard = keyboardUp()
             val fullScreenApp = bar == null && runCatching {
                 windowsOnAllDisplays[COVER_DISPLAY].orEmpty().any {
@@ -282,10 +341,14 @@ class CoverAccessibility : AccessibilityService() {
             handler.post {
                 if (instance !== this) return@post
                 val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-                val cover = getSystemService(DisplayManager::class.java).getDisplay(COVER_DISPLAY)
+                val cover = displays.getDisplay(COVER_DISPLAY)
+                if (cover != null && cover.rotation != rotation) {
+                    updateNavBar()
+                    return@post
+                }
                 val enabled = navBarShown(NavPrefs.enabled(this), bar != null, locked, fullScreenApp) &&
                     cover?.state == Display.STATE_ON && !dev.opencover.desk.Desk.coverDark
-                if (enabled) NavBar.update(this, bar, keyboard, fullScreenApp) else NavBar.hide()
+                if (enabled) NavBar.update(this, bar, keyboard, fullScreenApp, metrics) else NavBar.hide()
             }
         }
     }
@@ -335,6 +398,7 @@ class CoverAccessibility : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+    override fun onKeyEvent(event: android.view.KeyEvent): Boolean = InnerTouchGuard.key(event) || super.onKeyEvent(event)
 
     /** Android 13+ accessibility input method: OpenCover's keyboard types through it. */
     override fun onCreateInputMethod(): InputMethod = object : InputMethod(this) {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.selectable
@@ -79,19 +80,33 @@ fun AppDrawer(
 ) {
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(Sort.AZ) }
+    var grouped by remember { mutableStateOf(false) }
     var onlyListed by remember { mutableStateOf(true) }
     var pendingApp by remember { mutableStateOf<AppEntry?>(null) }
     val listedKeys = remember(listedOnCover) { listedOnCover?.mapTo(mutableSetOf()) { it.key } }
     val source = if (standalone && onlyListed) listedOnCover ?: apps else apps
     val shown = remember(source, query, sort) { filterApps(source, query, sort) }
-    val index = remember(shown, sort) { if (sort == Sort.AZ) letterIndex(shown) else emptyMap() }
+    val ctx = LocalContext.current
+    val sections = remember(shown, grouped, query) {
+        if (grouped && query.isBlank()) shown.groupBy { app ->
+            val category = runCatching { ctx.packageManager.getApplicationInfo(app.pkg, 0).category }.getOrDefault(-1)
+            when (category) {
+                0 -> "Trò chơi"
+                1, 2, 3 -> "Ảnh, video và nhạc"
+                4 -> "Liên lạc và mạng xã hội"
+                6 -> "Công việc"
+                else -> "Ứng dụng khác"
+            }
+        }.toSortedMap() else mapOf("" to shown)
+    }
+    val index = remember(shown, sort, grouped) { if (sort == Sort.AZ && !grouped) letterIndex(shown) else emptyMap() }
     val grid = rememberLazyGridState()
     val goLeft by rememberUpdatedState(onSwipeLeft)
     val goRight by rememberUpdatedState(onSwipeRight)
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     BackHandler(onBack = onClose)
-    LaunchedEffect(query, sort, onlyListed) { if (shown.isNotEmpty()) grid.scrollToItem(0) }
+    LaunchedEffect(query, sort, onlyListed, grouped) { if (shown.isNotEmpty()) grid.scrollToItem(0) }
 
     Column(Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, bottom = 22.dp)) {
         Row(Modifier.padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -118,7 +133,13 @@ fun AppDrawer(
                     }
                 },
             )
-            DrawerChip(if (sort == Sort.AZ) "A–Z" else "Gần đây", active = true) { sort = if (sort == Sort.AZ) Sort.RECENT else Sort.AZ }
+            DrawerChip(if (grouped) "Nhóm" else if (sort == Sort.AZ) "A–Z" else "Gần đây", active = true) {
+                when {
+                    grouped -> { grouped = false; sort = Sort.AZ }
+                    sort == Sort.AZ -> sort = Sort.RECENT
+                    else -> { grouped = true; sort = Sort.AZ }
+                }
+            }
         }
         if (standalone && listedOnCover != null) {
             Row(Modifier.padding(horizontal = 2.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -150,7 +171,11 @@ fun AppDrawer(
                 contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                items(shown, key = { it.key }) { e ->
+                sections.forEach { (label, apps) ->
+                    if (label.isNotEmpty()) item(key = "group:$label", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(label, color = CoverMuted, fontSize = 12.sp, modifier = Modifier.padding(6.dp))
+                    }
+                    items(apps, key = { it.key }) { e ->
                     AppIcon(e.label, icon(e), Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(
                         onClick = {
                             if (standalone && listedKeys?.contains(e.key) == false) pendingApp = e
@@ -158,6 +183,7 @@ fun AppDrawer(
                         },
                         onLongClick = { onAddToHome(e) },
                     ), iconSize = 42.dp)
+                    }
                 }
             }
             if (index.isNotEmpty()) {

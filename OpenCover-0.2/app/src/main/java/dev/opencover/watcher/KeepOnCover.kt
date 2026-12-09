@@ -28,6 +28,8 @@ object KeepOnCover {
 
     fun enabled(ctx: Context) = ctx.getSharedPreferences("phone", Context.MODE_PRIVATE).getBoolean("keep_on_cover", true)
     fun setEnabled(ctx: Context, on: Boolean) = ctx.getSharedPreferences("phone", Context.MODE_PRIVATE).edit().putBoolean("keep_on_cover", on).apply()
+    fun standaloneEnabled(ctx: Context) = ctx.getSharedPreferences("phone", Context.MODE_PRIVATE).getBoolean("standalone_move_apps", false)
+    fun setStandaloneEnabled(ctx: Context, on: Boolean) = ctx.getSharedPreferences("phone", Context.MODE_PRIVATE).edit().putBoolean("standalone_move_apps", on).apply()
 
     /** Folded: the cover is on and the inner screen off, and nothing (mirroring) holds the phone open on purpose. */
     private fun folded(ctx: Context): Boolean {
@@ -39,21 +41,38 @@ object KeepOnCover {
 
     /** A window came up. Returns true if it was handled here. */
     fun onWindow(service: AccessibilityService, displayId: Int, pkg: String, cls: String): Boolean {
-        if (CoverLauncherPrefs.standalone(service) || !enabled(service) || !folded(service)) return false
+        val standalone = CoverLauncherPrefs.standalone(service)
+        if (!(if (standalone) standaloneEnabled(service) else enabled(service)) || !folded(service)) return false
         if (service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return false
         if (displayId != Display.DEFAULT_DISPLAY || pkg in SKIP || pkg == service.packageName) return false
         if (listOf("dialog", "popup", "bottomsheet", "menu").any { cls.contains(it, ignoreCase = true) }) return false
-        if (!ShizukuShell.allowed()) return false
+        val intent = if (standalone) {
+            val list = dev.opencover.apps.CoverAllowList.listedApps.value ?: return false
+            if (!dev.opencover.apps.CoverAllowList.contains(list, pkg, android.os.Process.myUserHandle())) return false
+            service.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        } else {
+            if (!ShizukuShell.allowed()) return false
+            null
+        }
+        if (!allowedApp(service, pkg)) return false
         Log.i(TAG, "$pkg opened on the inner screen while folded: moving it to the cover")
-        move(service, pkg)
+        move(service, pkg, intent)
         return true
     }
 
-    private fun move(ctx: Context, pkg: String) {
+    private fun allowedApp(ctx: Context, pkg: String): Boolean {
+        if (pkg.contains("bixby", ignoreCase = true)) return false
+        val roles = ctx.getSystemService(android.telecom.TelecomManager::class.java)
+        if (pkg == roles?.defaultDialerPackage || pkg == roles?.systemDialerPackage) return false
+        return ctx.packageManager.getLaunchIntentForPackage(pkg) != null
+    }
+
+    private fun move(ctx: Context, pkg: String, intent: android.content.Intent?) {
         // At most once every 3 s per app, so an app that insists on the inner screen can't loop.
         val now = SystemClock.uptimeMillis()
         if (pkg == lastPkg && now - lastAt < 3_000) return
         lastPkg = pkg; lastAt = now
-        Thread { AppLauncher.moveToCover(ctx, pkg) }.start()
+        if (intent != null) runCatching { AppLauncher.startApp(ctx, intent) }
+        else Thread { AppLauncher.moveToCover(ctx, pkg) }.start()
     }
 }

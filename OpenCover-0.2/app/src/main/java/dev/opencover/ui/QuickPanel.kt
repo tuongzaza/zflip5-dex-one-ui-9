@@ -38,6 +38,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +69,7 @@ import dev.opencover.quick.Need
 import dev.opencover.quick.PAGE_SIZE
 import dev.opencover.quick.QuickPrefs
 import dev.opencover.quick.QuickState
+import dev.opencover.phone.RotationBridge
 import dev.opencover.quick.ROWS
 import dev.opencover.quick.Ringer
 import dev.opencover.quick.Tile
@@ -123,7 +125,8 @@ fun QuickPanel(onSettings: (() -> Unit)? = null) {
     BackHandler(enabled = editRequested) { editRequested = false } // with no tiles Back still closes the panel
     val scope = rememberCoroutineScope()
     fun save(t: List<Tile>) { tiles = t; QuickPrefs.setTiles(ctx, t) }
-    val has = remember(v) { QuickState.granted(ctx) }
+    val rotationService by RotationBridge.service.collectAsState()
+    val has = remember(v, rotationService) { QuickState.granted(ctx) }
     val hidden = hiddenTiles(tiles)
 
     fun openSettings(t: Tile) {
@@ -294,6 +297,7 @@ private fun TileButton(
 private fun Tile.icon(): ImageVector = when (this) {
     Tile.WALLPAPER -> Icons.Filled.Wallpaper
     Tile.PHONE_MODE -> Icons.Filled.TouchApp
+    Tile.INNER_TOUCH -> Icons.Filled.TouchApp
     Tile.WIFI -> Icons.Filled.Wifi
     Tile.BLUETOOTH -> Icons.Filled.Bluetooth
     Tile.FLASHLIGHT -> Icons.Filled.FlashlightOn

@@ -25,6 +25,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,13 +40,15 @@ import dev.opencover.apps.AppRepository
 import dev.opencover.phone.Fold
 import dev.opencover.phone.HeatGuard
 import dev.opencover.phone.PhonePrefs
+import dev.opencover.phone.ROTATION_START_HINT
+import dev.opencover.phone.RotationBridge
 import dev.opencover.phone.RotationFeature
 import dev.opencover.phone.nextDensity
 import dev.opencover.phone.nextTurns
 import dev.opencover.quick.ShizukuShell
 import dev.opencover.watcher.CoverAccessibility
 
-private enum class PhonePage { ROTATION, DENSITY, BACKGROUND }
+private enum class PhonePage { ROTATION, ROTATION_SETUP, DENSITY, BACKGROUND }
 
 /**
  * Settings > Phone & display: what works without Shizuku first, then a Shizuku group with its status and every tweak
@@ -58,6 +61,7 @@ fun PhoneSettings(keepAwake: Boolean, onKeepAwake: (Boolean) -> Unit, onBack: ()
     var sub by remember { mutableStateOf<PhonePage?>(null) }
     when (sub) {
         PhonePage.ROTATION -> return SettingsPage("App rotation", { sub = null }) { Group { AppRotations(prefs) } }
+        PhonePage.ROTATION_SETUP -> return CoverRotationSetup { sub = null }
         PhonePage.DENSITY -> return SettingsPage("App density", { sub = null }) { Group { AppDensities(prefs) } }
         PhonePage.BACKGROUND -> return SettingsPage("Restrict in background", { sub = null }) { Group { AppSleepList() } }
         null -> {}
@@ -67,6 +71,7 @@ fun PhoneSettings(keepAwake: Boolean, onKeepAwake: (Boolean) -> Unit, onBack: ()
     var deep by remember { mutableStateOf(prefs.deepSleep) }
     var keepOn by remember { mutableStateOf(dev.opencover.watcher.KeepOnCover.enabled(ctx)) }
     val shizuku = ShizukuShell.allowed()
+    val rotationService by RotationBridge.service.collectAsState()
     SettingsPage("Phone & display", onBack) {
         Group {
             SwitchRow("Keep cover screen awake", "The cover stays on in any app, until you turn this off.", keepAwake, onKeepAwake)
@@ -97,9 +102,14 @@ fun PhoneSettings(keepAwake: Boolean, onKeepAwake: (Boolean) -> Unit, onBack: ()
             FiveG()
         }
         Group("Display (Shizuku)") { DisplaySettings(prefs) }
-        Group("Cover rotation") { CoverRotation(prefs, shizuku) }
-        Group("Per app (Shizuku)") {
+        Group("Cover rotation") {
+            CoverRotation(prefs, rotationService != null || shizuku)
+            NavRow(null, "Khởi động trên điện thoại", if (rotationService != null) "Dịch vụ xoay đang chạy" else "Ghép đôi qua Gỡ lỗi không dây") {
+                sub = PhonePage.ROTATION_SETUP
+            }
             NavRow(null, "App rotation", "${prefs.rotations.size} turned") { sub = PhonePage.ROTATION }
+        }
+        Group("Per app (Shizuku)") {
             NavRow(null, "App density", "${prefs.densities.size} with their own size") { sub = PhonePage.DENSITY }
             if (shizuku) NavRow(null, "Restrict in background", "Stop apps working in the background") { sub = PhonePage.BACKGROUND }
         }
@@ -109,20 +119,20 @@ fun PhoneSettings(keepAwake: Boolean, onKeepAwake: (Boolean) -> Unit, onBack: ()
 }
 
 @Composable
-private fun CoverRotation(prefs: PhonePrefs, shizuku: Boolean) {
+private fun CoverRotation(prefs: PhonePrefs, available: Boolean) {
     val ctx = LocalContext.current
     val auto = -1
     var selected by remember { mutableStateOf(if (prefs.coverAutoRotation) auto else prefs.coverTurns) }
     Text(
-        if (shizuku) "Use one direction for Home and all apps on the cover."
-        else "Start Shizuku to apply the cover rotation.",
+        if (available) "Use one direction for Home and all apps on the cover."
+        else ROTATION_START_HINT,
         color = Color.Gray, fontSize = 11.sp,
     )
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(null, auto, 0, 1, 2, 3).forEach { turns ->
             FilterChip(
                 selected = selected == turns,
-                enabled = shizuku,
+                enabled = available,
                 onClick = {
                     selected = turns
                     if (turns != auto) prefs.coverTurns = turns
@@ -169,14 +179,15 @@ private fun DesktopSettings(prefs: PhonePrefs) {
 @Composable
 private fun AppRotations(prefs: PhonePrefs) {
     val ctx = LocalContext.current
+    val rotationService by RotationBridge.service.collectAsState()
     var turns by remember { mutableStateOf(prefs.rotations) }
     // Set apps first, as they were on opening: re-sorting on a tap would move the row under the finger.
     val apps = remember {
         AppRepository(ctx).load().distinctBy { it.pkg }.sortedBy { it.label.lowercase() }.sortedBy { (turns[it.pkg] ?: 0) == 0 }
     }
     Text(
-        if (ShizukuShell.allowed()) "Tap an app to turn it on the cover. Apps not listed as turned stay upright."
-        else "Start Shizuku to apply.",
+        if (rotationService != null || ShizukuShell.allowed()) "Tap an app to turn it on the cover. Apps not listed as turned stay upright."
+        else ROTATION_START_HINT,
         color = Color.Gray, fontSize = 11.sp,
     )
     apps.forEach { app ->

@@ -13,8 +13,8 @@ android {
         applicationId = "dev.opencover.globalrotation"
         minSdk = 34
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.2.19"
+        versionCode = 29
+        versionName = "0.2.27"
     }
     // Release signing from keystore.properties (not in git); without it the release build is left unsigned.
     val keys = rootProject.file("keystore.properties").takeIf { it.exists() }
@@ -44,6 +44,9 @@ dependencies {
     implementation("androidx.media:media:1.7.1") // MediaControllerCompat: shuffle and repeat
     implementation("dev.rikka.shizuku:api:13.1.5")      // Shizuku: Wi-Fi, Bluetooth and other blocked toggles
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
+    implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
     implementation("androidx.compose.material:material-icons-extended:1.7.8") // quick settings tile icons
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")

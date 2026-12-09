@@ -14,7 +14,8 @@ import android.widget.ImageView
  * the spinner while an app is starting, resize arrows on a window's edges, the text beam over a text field, else
  * the arrow. Main thread only.
  */
-class DeskPointer(private val view: ImageView, iconContext: Context) {
+class DeskPointer(private val view: ImageView, iconContext: Context,
+    private val position: (Float, Float) -> Pair<Float, Float> = { x, y -> x to y }) {
     private class Icon(val drawable: Drawable, val hotX: Float, val hotY: Float)
 
     private val icons = NAMES.keys.associateWith { load(iconContext, it) }
@@ -41,7 +42,8 @@ class DeskPointer(private val view: ImageView, iconContext: Context) {
         if (!down) show(pick()) // a drag keeps the shape it started with, as a resize does
         val icon = icons[type] ?: return
         val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
-        val nx = (x - icon.hotX).toInt(); val ny = (y - icon.hotY).toInt()
+        val (px, py) = position(x, y)
+        val nx = (px - icon.hotX).toInt(); val ny = (py - icon.hotY).toInt()
         if (nx == lp.x && ny == lp.y && type == was) return // the window list changed but not the pointer: nothing to move
         lp.x = nx; lp.y = ny
         runCatching { view.context.getSystemService(WindowManager::class.java).updateViewLayout(view, lp) }

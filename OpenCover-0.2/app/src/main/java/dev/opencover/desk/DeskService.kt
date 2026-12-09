@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.os.Binder
+import android.os.Parcel
 import android.util.Log
 import android.view.Surface
 import kotlin.system.exitProcess
@@ -13,7 +15,12 @@ import kotlin.system.exitProcess
  * lets apps run on it and starts its DeX desktop there, which it refuses for a display an app makes. The display draws
  * into the surface OpenCover shows on the monitor.
  */
-class DeskService(context: Context) : IDesk.Stub() {
+class DeskService @JvmOverloads constructor(context: Context, private val appUid: Int = -1) : IDesk.Stub() {
+    override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        if (appUid >= 0 && Binder.getCallingUid() != appUid) throw SecurityException("OpenCover required")
+        val token = Binder.clearCallingIdentity()
+        return try { super.onTransact(code, data, reply, flags) } finally { Binder.restoreCallingIdentity(token) }
+    }
     // Display calls check the caller's package against its user id: present as the shell, which this process is.
     private val shell = object : ContextWrapper(context) {
         override fun getPackageName() = "com.android.shell"
@@ -21,7 +28,7 @@ class DeskService(context: Context) : IDesk.Stub() {
     }
     private var display: VirtualDisplay? = null
 
-    override fun create(surface: Surface, width: Int, height: Int, dpi: Int): Int {
+    override fun create(surface: Surface, width: Int, height: Int, dpi: Int, floating: Boolean, adaptAll: Boolean): Int {
         release()
         return runCatching {
             // The public constructor isn't exposed; DisplayManager(Context) is.
@@ -29,12 +36,17 @@ class DeskService(context: Context) : IDesk.Stub() {
             display = dm.createVirtualDisplay("OpenCover Desk", width, height, dpi, surface, FLAGS)
             display!!.display.displayId.also { id ->
                 // Freeform: apps open as windows that move, resize and minimize, as on DeX.
-                runCatching { Runtime.getRuntime().exec(arrayOf("cmd", "window", "set-display-windowing-mode", "-d", "$id", "5")).waitFor() }
+                windowCommand("set-display-windowing-mode", "-d", "$id", if (floating) "5" else "1")
+                if (adaptAll) windowCommand("set-ignore-orientation-request", "-d", "$id", "true")
             }
         }.getOrElse { Log.w("OpenCoverDesk", "couldn't make the desk display", it); -1 }
     }
 
     private val atm by lazy { Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!! }
+
+    private fun windowCommand(vararg args: String) = runCatching {
+        dev.opencover.quick.await(ProcessBuilder(listOf("/system/bin/cmd", "window") + args).start(), 2)?.exit == 0
+    }.getOrDefault(false)
 
     override fun tasks(displayId: Int): Array<String> = runCatching {
         // IActivityTaskManager.getTasks(maxNum, filterOnlyVisibleRecents, keepIntentExtra, displayId), front first.
@@ -86,6 +98,15 @@ class DeskService(context: Context) : IDesk.Stub() {
         }.getOrElse { Log.w("OpenCoverDesk", "couldn't minimize task $taskId", it); false }
     }
 
+    override fun adaptWindow(taskId: Int, displayId: Int): Boolean {
+        if (!ownsTask(taskId, displayId)) return false
+        return runCatching {
+            atm.javaClass.getMethod("setTaskResizeable", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .invoke(atm, taskId, 2)
+            true
+        }.getOrDefault(false)
+    }
+
     // IWallpaperManager straight, so the calls carry the shell's package (WallpaperManager would send OpenCover's).
     private val wallpapers by lazy {
         val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "wallpaper") as android.os.IBinder
@@ -111,6 +132,8 @@ class DeskService(context: Context) : IDesk.Stub() {
     }
 
     override fun closeTask(taskId: Int) {
+        val id = display?.display?.displayId ?: return
+        if (!ownsTask(taskId, id)) return
         runCatching { atm.javaClass.getMethod("removeTask", Int::class.javaPrimitiveType).invoke(atm, taskId) }
             .onFailure { Log.w("OpenCoverDesk", "couldn't close task $taskId", it) }
     }
@@ -148,6 +171,14 @@ class DeskService(context: Context) : IDesk.Stub() {
     override fun touchpad(dx: Float, dy: Float, buttons: Int, scroll: Float) {
         if (deskId < 0 || display == null) return
         mouse?.touchpad(dx, dy, buttons, scroll)
+    }
+
+    override fun browserPointer(x: Float, y: Float, buttons: Int, scroll: Float) {
+        mouse?.browserPointer(x, y, buttons, scroll)
+    }
+
+    override fun browserKey(key: String) {
+        mouse?.browserKey(key)
     }
 
     override fun stopMouse() {

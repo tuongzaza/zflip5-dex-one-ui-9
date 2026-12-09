@@ -38,6 +38,7 @@ class MirrorService : Service() {
     var captureHeight = 0; private set
     private var captureDpi = 0
     var sourceDisplayId = Display.DEFAULT_DISPLAY; private set
+    private var destinationDisplayId = -1
     private var enteredInnerEnvironment = false
     private var selectingSource = false
     private var desktopSourceReady = false
@@ -57,6 +58,7 @@ class MirrorService : Service() {
         if (intent == null) { stopSelf(); return START_NOT_STICKY }
         if (instance != null) return START_NOT_STICKY
         sourceDisplayId = intent.getIntExtra(KEY_SOURCE_DISPLAY, Display.DEFAULT_DISPLAY)
+        destinationDisplayId = intent.getIntExtra(KEY_DESTINATION_DISPLAY, -1)
         val dm = getSystemService(DisplayManager::class.java)
         val source = dm.getDisplay(sourceDisplayId)
         if (source == null || selectedMirrorSource(dm.displays.map {
@@ -92,7 +94,7 @@ class MirrorService : Service() {
         instance = this
         HeatGuard.evaluate() // mirroring counts as a heat source
 
-        if (sourceDisplayId != Display.DEFAULT_DISPLAY) {
+        if (sourceDisplayId != Display.DEFAULT_DISPLAY || destinationDisplayId >= 0) {
             acquireProjection(resultCode, data)
             return START_NOT_STICKY
         }
@@ -160,7 +162,16 @@ class MirrorService : Service() {
     /** Opens the mirror screen on the cover; [clear] starts it fresh, otherwise it just comes back to the front. */
     private fun showMirror(clear: Boolean) {
         val i = Intent(this, MirrorActivity::class.java)
-        AppLauncher.start(this, if (clear) i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK) else i)
+        if (clear) i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        if (destinationDisplayId < 0) AppLauncher.start(this, i)
+        else {
+            if (destinationDisplayId != dev.opencover.desk.Desk.displayId) { stop(); return }
+            val (w, h) = dev.opencover.desk.Desk.deskSize
+            val options = android.app.ActivityOptions.makeBasic().setLaunchDisplayId(destinationDisplayId)
+                .setLaunchBounds(android.graphics.Rect(w / 12, 16, w / 2, h - dev.opencover.desk.Desk.TASKBAR_HEIGHT))
+            val ctx = dev.opencover.watcher.CoverAccessibility.instance ?: this
+            runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options.toBundle()) }.onFailure { stop() }
+        }
     }
 
     fun setSurface(s: Surface?) {
@@ -272,6 +283,7 @@ class MirrorService : Service() {
 
     companion object {
         const val KEY_SOURCE_DISPLAY = "source_display"
+        const val KEY_DESTINATION_DISPLAY = "destination_display"
         const val KEY_RESULT_CODE = "rc"
         const val KEY_DATA = "data"
         const val ACTION_STOP = "stop"

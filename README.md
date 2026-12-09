@@ -4,7 +4,7 @@ Bản tùy chỉnh từ [OpenCover 0.2](https://github.com/Shmubbier/OpenCover/r
 
 **[Tải APK 0.2.14](https://github.com/tuongzaza/zflip5-dex-one-ui-9/releases/download/v0.2.14/OpenCover-0.2.14.apk)** · **[Hướng dẫn cài đặt tiếng Việt](docs/CAI_DAT.md)** · [Các bản phát hành](https://github.com/tuongzaza/zflip5-dex-one-ui-9/releases)
 
-Mã nguồn hiện tại là **0.2.19**.
+Mã nguồn hiện tại là **0.2.27**.
 
 ## Tính năng
 
@@ -13,6 +13,7 @@ Mã nguồn hiện tại là **0.2.19**.
 - Vuốt trái trên lưới ứng dụng để mở Thông báo. Vuốt lên rồi giữ thanh điều hướng để mở Đa nhiệm trên màn hình ngoài.
 - AOD dùng giao diện Samsung theo mặc định. Có thể chọn giao diện OpenCover trong **Lock screen & AOD → Giao diện AOD**.
 - Desktop trên màn hình USB-C: ứng dụng chạy trong cửa sổ, có taskbar và các nút thu nhỏ, phóng to/khôi phục, chia vùng và đóng đi theo từng cửa sổ.
+- Mở **OpenCover Desk** trong Cài đặt để lưu hồ sơ màn hình, mở Desk khi cắm màn hình, chọn ứng dụng cần đổi cỡ và phát qua Wi‑Fi bằng mã sáu số. Bánh răng trên thanh tác vụ mở cài đặt ngay trong Desk.
 - Rê chuột vào `▥` để mở sơ đồ chia đôi/chia ba; bấm vùng để đặt app vào đó, hoặc `↻` để tự sắp xếp 2–3 app đang mở. Nền cụm nút khớp màu thanh tiêu đề. Xem [hướng dẫn cửa sổ](docs/window-layout.md).
 - Dùng điện thoại bình thường hoặc làm bàn di chuột qua mục **Chế độ điện thoại** trong truy cập nhanh. Có nút làm đen màn hình điện thoại khi vẫn dùng desktop; chạm để hiện lại.
 - Đổi hình nền OpenCover trên điện thoại và desktop riêng qua mục **Hình nền**.
@@ -22,7 +23,7 @@ Mã nguồn hiện tại là **0.2.19**.
 
 ## Tương thích
 
-APK yêu cầu **Android 14 trở lên**. Bản hiện tại đã được thử trên **Galaxy Z Flip5 SM-F731N, One UI 8.5 / Android 16**. Các tính năng cover và desktop dùng API riêng của Samsung; cài được APK không đồng nghĩa mọi chức năng hoạt động trên mọi máy. Desktop cần Shizuku đang chạy và một màn hình được Android nhận diện. Không bổ sung khả năng xuất hình cho cáp, hub hoặc thiết bị không hỗ trợ đường kết nối đó.
+APK yêu cầu **Android 14 trở lên** và dùng API riêng của Samsung cho một số tính năng cover và desktop. Desk dùng dịch vụ OpenCover khởi động qua Gỡ lỗi không dây hoặc qua USB. Bản cũ dùng Shizuku vẫn có thể kết nối. Với màn hình và TV, Desk cần Android nhận thiết bị là màn hình trình chiếu. Chế độ trình duyệt chạy qua Wi-Fi và có thể tạo phiên Desk riêng khi không cắm màn hình.
 
 Launcher độc lập bật mặc định. Chọn ứng dụng trong **Good Lock → MultiStar → I ♡ Galaxy Foldable → Launcher Widget**. Muốn dùng lại cách mở qua Shizuku, tắt **Launcher độc lập** trong Cài đặt OpenCover. One UI vẫn quyết định những màn hình hệ thống được mở khi máy gập.
 

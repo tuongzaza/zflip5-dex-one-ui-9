@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenCover Desk</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; color: #f5f3ff; background: #10131c }
+  body { margin: 0; min-height: 100vh; display: grid; grid-template-rows: auto 1fr }
+  header { padding: 16px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; background: #1c2130 }
+  header strong { color: #c8bbff; font-size: 19px }
+  main { display: grid; place-items: center; padding: 12px }
+  img { display: block; max-height: calc(100vh - 105px); max-width: 100%; object-fit: contain; touch-action: none; user-select: none }
+  img[hidden] { display: none }
+  button, input { border: 1px solid #596178; border-radius: 10px; background: #262d40; color: #fff; padding: 9px 12px; font: inherit }
+  button { background: #d0c5ff; color: #19132e; cursor: pointer }
+  #status { color: #d0d4e5 }
+</style>
+<header>
+  <strong>OpenCover Desk</strong>
+  <form id="pair">
+    <input id="pin" aria-label="Mã sáu số" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Mã sáu số" required>
+    <button>Kết nối</button>
+  </form>
+  <span id="status" role="status">Nhập mã đang hiện trên điện thoại.</span>
+</header>
+<main><img id="screen" alt="Màn hình OpenCover Desk" draggable="false" tabindex="0" hidden></main>
+<script>
+  const form = document.querySelector('#pair');
+  const screen = document.querySelector('#screen');
+  const status = document.querySelector('#status');
+  const pin = document.querySelector('#pin');
+  let active = false, image, pending = Promise.resolve(), lastMove = 0, point = [0.5, 0.5];
+  const post = (path, body) => fetch(path, { method: 'POST', body, cache: 'no-store' });
+  function send(message) {
+    if (!active) return;
+    pending = pending.then(() => post('/input', message)).catch(() => {});
+  }
+  async function frames() {
+    try {
+      const response = await fetch('/frame', { cache: 'no-store' });
+      if (response.status === 401) throw Error();
+      if (response.status === 200) {
+        const next = URL.createObjectURL(await response.blob());
+        screen.src = next;
+        if (image) URL.revokeObjectURL(image);
+        image = next;
+        screen.hidden = false;
+        status.textContent = 'Đã kết nối';
+      } else {
+        screen.hidden = true;
+        status.textContent = 'Đang chờ Desk. Mở khóa điện thoại nếu cần.';
+      }
+      setTimeout(frames, 115);
+    } catch {
+      active = false; screen.hidden = true; form.hidden = false;
+      status.textContent = 'Phiên đã kết thúc. Nhập mã trên điện thoại để kết nối lại.';
+    }
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+      const response = await post('/pair', pin.value);
+      if (!response.ok) throw Error();
+      pin.value = ''; active = true; form.hidden = true; frames();
+    } catch { status.textContent = 'Kiểm tra mã hoặc thử lại sau một phút.'; }
+  });
+  function pointer(event, wheel = 0) {
+    const box = screen.getBoundingClientRect();
+    point = [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height].map(v => Math.max(0, Math.min(1, v)));
+    send(`p ${point[0].toFixed(4)} ${point[1].toFixed(4)} ${event.buttons & 3} ${wheel}`);
+  }
+  screen.addEventListener('contextmenu', event => event.preventDefault());
+  screen.addEventListener('pointerdown', event => {
+    event.preventDefault(); screen.focus(); screen.setPointerCapture(event.pointerId); pointer(event);
+  });
+  screen.addEventListener('pointerup', event => pointer(event));
+  screen.addEventListener('pointercancel', () => send(`p ${point.join(' ')} 0 0`));
+  screen.addEventListener('pointermove', event => {
+    if (performance.now() - lastMove >= 45) { lastMove = performance.now(); pointer(event); }
+  });
+  screen.addEventListener('wheel', event => {
+    event.preventDefault(); pointer(event, Math.sign(-event.deltaY) * 2);
+  }, { passive: false });
+  window.addEventListener('blur', () => send(`p ${point.join(' ')} 0 0`));
+  screen.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (/^[ -~]$|^(Backspace|Enter|Tab|Arrow(Left|Right|Up|Down))$/.test(event.key)) {
+      event.preventDefault(); send('k ' + event.key);
+    }
+  });
+</script>
+</html>

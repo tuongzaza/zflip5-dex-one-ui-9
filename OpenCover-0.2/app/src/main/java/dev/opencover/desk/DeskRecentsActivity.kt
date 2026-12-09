@@ -5,12 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,8 +42,9 @@ class DeskRecentsActivity : ComponentActivity() {
         setContent {
             val none = remember { MutableInteractionSource() }
             Box(Modifier.fillMaxSize().background(Color(0xCC000000)).clickable(none, null) { finish() }, contentAlignment = Alignment.Center) {
-                if (windows.value.isEmpty()) Text("No open windows", color = Color.White, fontSize = 18.sp)
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(32.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (windows.value.isEmpty()) Text("Chưa có cửa sổ", color = Color.White, fontSize = 18.sp)
+                FlowRow(Modifier.widthIn(max = 720.dp).verticalScroll(rememberScrollState()).padding(32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     windows.value.forEach { w ->
                         val label = remember(w.pkg) { runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(w.pkg, 0)).toString() }.getOrDefault(w.pkg) }
                         val icon = remember(w.pkg) { runCatching { packageManager.getApplicationIcon(w.pkg).toBitmap().asImageBitmap() }.getOrNull() }
@@ -50,12 +52,11 @@ class DeskRecentsActivity : ComponentActivity() {
                             .clickable { Desk.show(w.task); finish() }) {
                             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                                 AppIcon(label, icon)
-                                if (!w.visible) Text("Minimized", color = Color.Gray, fontSize = 11.sp)
+                                if (!w.visible) Text("Đã thu nhỏ", color = Color.Gray, fontSize = 11.sp)
                             }
                             Text("×", color = Color.White, fontSize = 18.sp, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
                                 .background(Color(0x33FFFFFF), CircleShape).clickable {
-                                    Desk.close(w.task)
-                                    windows.value = windows.value - w
+                                    Desk.confirmClose(w.task) { windows.value = windows.value - w }
                                 }.padding(horizontal = 8.dp))
                         }
                     }

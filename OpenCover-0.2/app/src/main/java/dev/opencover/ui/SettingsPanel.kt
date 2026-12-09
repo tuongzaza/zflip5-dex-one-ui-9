@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,7 +34,7 @@ import dev.opencover.nav.NavStyle
 import dev.opencover.watcher.CoverAccessibility
 
 /** The pages under Settings, as in Lawnchair: one list of categories, each opening its own page. */
-private enum class Page { HOME, LOCK, NOTIFICATIONS, NAVIGATION, PHONE, EXPERIMENTAL }
+private enum class Page { HOME, LOCK, NOTIFICATIONS, NAVIGATION, PHONE, DESK, COVER_APPS, EXPERIMENTAL }
 
 @Composable
 fun SettingsPanel(
@@ -60,12 +61,27 @@ fun SettingsPanel(
         Page.NOTIFICATIONS -> return NotificationSettings(popups, onPopups, onBack = back)
         Page.NAVIGATION -> return NavigationSettings(onBack = back)
         Page.PHONE -> return PhoneSettings(keepAwake, onKeepAwake, onBack = back)
+        Page.DESK -> return dev.opencover.desk.DeskSettings(back = back)
+        Page.COVER_APPS -> return CoverAppSettings(back)
         Page.EXPERIMENTAL -> return ExperimentalPanel(topEdge, onTopEdge, onBack = back)
         null -> {}
     }
     SettingsPage("Settings", onBack = onClose) {
         Group("Màn hình ngoài") {
             SwitchRow("Launcher độc lập", "Vuốt lên từ Trang chủ để mở ứng dụng trực tiếp qua Samsung.", standalone, onStandalone)
+            NavRow(null, "Ứng dụng trên màn hình ngoài", "Chọn app trong danh sách MultiStar") { page = Page.COVER_APPS }
+            val guard by dev.opencover.watcher.InnerTouchGuard.enabled.collectAsState()
+            SwitchRow("Chặn cảm ứng màn hình trong", "Tắt ở đây hoặc giữ hai phím âm lượng trong 3 giây.", guard) {
+                dev.opencover.watcher.InnerTouchGuard.set(it)
+            }
+            if (standalone) {
+                var moveApps by remember { mutableStateOf(dev.opencover.watcher.KeepOnCover.standaloneEnabled(ctx)) }
+                SwitchRow("Tự chuyển ứng dụng ra màn hình ngoài", "Áp dụng cho ứng dụng đã chọn trong MultiStar khi gập máy.", moveApps) {
+                    moveApps = it
+                    dev.opencover.watcher.KeepOnCover.setStandaloneEnabled(ctx, it)
+                    CoverAccessibility.instance?.refreshScope()
+                }
+            }
             if (standalone) NavRow(null, "Chọn ứng dụng trong MultiStar", "Good Lock → I ♡ Galaxy Foldable → Launcher Widget") {
                 AppLauncher.openGoodLock(ctx)
             }
@@ -80,6 +96,7 @@ fun SettingsPanel(
             NavRow(Icons.Filled.Notifications, "Notifications", "Pop-ups and edge lighting") { page = Page.NOTIFICATIONS }
             NavRow(Icons.Filled.Navigation, "Navigation & media", "Navigation bar, gestures, media player") { page = Page.NAVIGATION }
             NavRow(Icons.Filled.PhoneAndroid, "Phone & display", "Keep awake, battery, Shizuku tweaks") { page = Page.PHONE }
+            NavRow(null, "OpenCover Desk", "Màn hình rời, cửa sổ và phát qua Wi‑Fi") { page = Page.DESK }
         }
         Group("Setup") {
             NavRow(Icons.Filled.Checklist, "Setup & permissions", "What OpenCover needs, and what's missing", onSetup)

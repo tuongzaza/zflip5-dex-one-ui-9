@@ -5,7 +5,7 @@ import android.provider.Settings
 import kotlin.math.max
 
 /** What a tile needs before it can switch. LATER: not working yet, shown grey. */
-enum class Need { NONE, SHIZUKU, SECURE_SETTINGS, NOTIFICATION_ACCESS, LATER }
+enum class Need { NONE, SHIZUKU, COVER_ROTATION, SECURE_SETTINGS, NOTIFICATION_ACCESS, LATER }
 
 /** Declaration order is the default order. Ids (names) are saved, so never rename one. */
 enum class Tile(val label: String, val need: Need) {
@@ -14,7 +14,7 @@ enum class Tile(val label: String, val need: Need) {
     WIFI("Wi-Fi", Need.SHIZUKU),
     BLUETOOTH("Bluetooth", Need.SHIZUKU),
     FLASHLIGHT("Đèn pin", Need.NONE),
-    ROTATION("Tự xoay", Need.SHIZUKU),
+    ROTATION("Tự xoay", Need.COVER_ROTATION),
     SOUND("Âm thanh", Need.NONE),
     DND("Không làm phiền", Need.NOTIFICATION_ACCESS),
     BATTERY_SAVER("Tiết kiệm pin", Need.SECURE_SETTINGS), // "low_power", which OpenCover may write
@@ -26,6 +26,7 @@ enum class Tile(val label: String, val need: Need) {
     KEEP_AWAKE("Giữ sáng", Need.NONE),
     MIRROR("Mirror", Need.NONE), // Shizuku adds live touch and hides OpenCover for banking apps; not needed
     HOTSPOT("Điểm phát Wi-Fi", Need.SHIZUKU),
+    INNER_TOUCH("Chặn màn hình trong", Need.NONE),
 }
 
 const val COLS = 4
@@ -99,5 +100,5 @@ fun settingsAction(tile: Tile): String? = when (tile) {
     Tile.NFC -> Settings.ACTION_NFC_SETTINGS
     Tile.DARK_MODE -> Settings.ACTION_DISPLAY_SETTINGS
     Tile.HOTSPOT -> "android.settings.TETHER_SETTINGS"
-    Tile.FLASHLIGHT, Tile.ROTATION, Tile.KEEP_AWAKE, Tile.MIRROR, Tile.PHONE_MODE, Tile.WALLPAPER -> null
+    Tile.FLASHLIGHT, Tile.ROTATION, Tile.KEEP_AWAKE, Tile.MIRROR, Tile.PHONE_MODE, Tile.WALLPAPER, Tile.INNER_TOUCH -> null
 }

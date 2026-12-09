@@ -22,6 +22,8 @@ object RotationFeature {
     @Volatile private var foreground: String? = null
     private var sensorTurns: Int? = null
 
+    fun available() = RotationBridge.service.value != null || ShizukuShell.allowed()
+
     /** An app's window came to the cover: pin its saved rotation. */
     fun onWindow(ctx: Context, pkg: String) {
         if (Desktop.connected(ctx)) return upright(ctx) // per-app rotation and density would follow the app onto the monitor
@@ -42,29 +44,28 @@ object RotationFeature {
     fun applyCoverRotation(ctx: Context) {
         val prefs = PhonePrefs(ctx)
         val turns = commonTurns(ctx, prefs) ?: foreground?.let(prefs::turnsFor) ?: 0
-        run(holdRotation(turns))
+        rotate(turns)
     }
 
     fun onOrientation(degrees: Int) {
         val turns = sensedCoverTurns(degrees, sensorTurns) ?: return
         if (turns == sensorTurns) return
         sensorTurns = turns
-        run(holdRotation(turns))
+        rotate(turns)
     }
 
     fun clearOrientation() { sensorTurns = null }
 
     fun toggleAuto(ctx: Context): String? {
-        val service = CoverAccessibility.instance ?: return "Enable OpenCover in Accessibility"
-        handler.post {
-            val prefs = PhonePrefs(ctx)
-            if (prefs.coverAutoRotation) prefs.coverTurns = displayTurns(ctx)
-            prefs.coverAutoRotation = !prefs.coverAutoRotation
-            service.refreshScope()
-            service.syncAutoRotation()
-            service.updateNavBar()
-            applyCoverRotation(ctx)
-        }
+        if (!available()) return ROTATION_START_HINT
+        val service = CoverAccessibility.instance ?: return "Bật quyền Trợ năng cho OpenCover."
+        val prefs = PhonePrefs(ctx)
+        if (prefs.coverAutoRotation) prefs.coverTurns = displayTurns(ctx)
+        prefs.coverAutoRotation = !prefs.coverAutoRotation
+        service.refreshScope()
+        service.syncAutoRotation()
+        service.updateNavBar()
+        applyCoverRotation(ctx)
         return null
     }
 
@@ -76,7 +77,7 @@ object RotationFeature {
     fun resetToDefault(ctx: Context) {
         val app = ctx.applicationContext
         PhonePrefs(app).rotationResetPending = true
-        run(holdRotation(commonTurns(app, PhonePrefs(app)) ?: 0))
+        rotate(commonTurns(app, PhonePrefs(app)) ?: 0)
         handler.postDelayed({
             PhonePrefs(app).rotationResetPending = false
             foreground?.let { onWindow(app, it) }
@@ -90,8 +91,14 @@ object RotationFeature {
         ctx.getSystemService(DisplayManager::class.java).getDisplay(COVER_DISPLAY)?.rotation ?: 0
 
     private fun pin(ctx: Context, turns: Int) {
-        if (turns != displayTurns(ctx)) run(holdRotation(turns))
+        if (turns != displayTurns(ctx)) rotate(turns)
     }
 
-    private fun run(script: String) { shell.execute { ShizukuShell.run("sh", "-c", script) } }
+    private fun rotate(turns: Int) {
+        shell.execute {
+            val service = RotationBridge.service.value
+            if (service != null) RotationBridge.rotate(service, turns)
+            else if (ShizukuShell.allowed()) ShizukuShell.run("sh", "-c", holdRotation(turns))
+        }
+    }
 }

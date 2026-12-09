@@ -15,7 +15,12 @@ import android.view.SurfaceView
 import android.view.WindowManager
 import dev.opencover.BuildConfig
 import dev.opencover.COVER_DISPLAY
+import dev.opencover.phone.RotationActivation
+import dev.opencover.phone.RotationBridge
 import dev.opencover.quick.ShizukuShell
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 
 /**
@@ -37,7 +42,11 @@ object Desk {
     private var taskbar: DeskTaskbar? = null
     internal const val TASKBAR_HEIGHT = 56
     private var layouts: DeskLayout? = null
-    private const val HELPER_VERSION = 22
+    private const val HELPER_VERSION = 23
+    private var localHelper = false
+    private var activationAt = -30_000L
+    @Volatile private var profile: DeskPreferences? = null
+    private val observed = mutableSetOf<Int>()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     // The helper says where the mouse is; the cursor is drawn here, over the desk (the system draws none there).
@@ -47,9 +56,19 @@ object Desk {
 
     /** The monitor, if one is plugged in: a presentation display that isn't the cover. */
     fun monitor(ctx: Context): Display? = ctx.getSystemService(DisplayManager::class.java)
-        .getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != COVER_DISPLAY && it.displayId != Display.DEFAULT_DISPLAY }
+        .getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull {
+            it.displayId != COVER_DISPLAY && it.displayId != Display.DEFAULT_DISPLAY && it.displayId != displayId &&
+                it.name !in setOf("OpenCover Desk", "OpenCover-mirror")
+        }
 
-    val running get() = view != null
+    val running get() = view != null || frames != null
+    private fun ownHelper() = runCatching { RotationBridge.service.value?.desktop() }.getOrNull()
+    fun available() = ownHelper() != null || ShizukuShell.allowed()
+
+    internal fun backendChanged(service: AccessibilityService) {
+        if (localHelper && RotationBridge.service.value == null) stop()
+        displaysChanged(service)
+    }
 
     private val args by lazy {
         Shizuku.UserServiceArgs(ComponentName(BuildConfig.APPLICATION_ID, DeskService::class.java.name))
@@ -94,27 +113,44 @@ object Desk {
     fun displaysChanged(service: AccessibilityService) {
         val monitor = monitor(service)
         val deskGone = displayId >= 0 && service.getSystemService(DisplayManager::class.java).getDisplay(displayId) == null
-        if (running && (monitor == null || monitor.displayId != monitorId || deskGone)) {
+        if (running && (deskGone || view != null && monitor?.displayId != monitorId)) {
             if (deskGone) Log.w(TAG, "desk display disappeared; clearing the stale session")
             stop()
         }
-        if (!running && monitor != null && wanted(service) && ShizukuShell.allowed()) Log.i(TAG, start(service))
+        if (!running && monitor != null && wanted(service)) {
+            if (available()) Log.i(TAG, start(service)) else activate(service)
+        }
         PhoneModeActivity.moveIfNeeded(service)
+    }
+
+    internal fun activate(ctx: Context) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (available() || now - activationAt < 20_000L) return
+        activationAt = now
+        CoroutineScope(Dispatchers.Main).launch { RotationActivation.start(ctx.applicationContext) }
     }
 
     /** Covers the monitor and shows the desk there (Samsung's DeX desktop), opening [open] on it if given. */
     fun start(service: AccessibilityService, open: String? = null): String {
-        if (view != null) return "Desk already running"
-        if (!ShizukuShell.allowed()) return "Start Shizuku first"
+        if (running) return "Desk already running"
+        if (!available()) { activate(service); return "Khởi động dịch vụ OpenCover để dùng Desk" }
         val monitor = monitor(service) ?: return "No external monitor found"
         val mode = monitor.mode
-        val w = maxOf(mode.physicalWidth, mode.physicalHeight)
-        val h = minOf(mode.physicalWidth, mode.physicalHeight)
+        val settings = DeskPreferences(service, monitor)
+        val (w, h) = settings.dimensions(mode.physicalWidth, mode.physicalHeight)
         DeskBackground.setAspect(service, w.toFloat() / h) // the adjust screen frames this shape
         val wctx = service.createDisplayContext(monitor).createWindowContext(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
         val sv = SurfaceView(wctx)
         val frame = android.widget.FrameLayout(wctx)
-        frame.addView(sv)
+        frame.setBackgroundColor(android.graphics.Color.BLACK)
+        frame.addView(sv, android.widget.FrameLayout.LayoutParams(-1, -1, android.view.Gravity.CENTER))
+        frame.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val scale = minOf((r - l).toFloat() / w, (b - t).toFloat() / h)
+            val lp = sv.layoutParams
+            val fw = (w * scale).toInt().coerceAtLeast(1)
+            val fh = (h * scale).toInt().coerceAtLeast(1)
+            if (lp.width != fw || lp.height != fh) { lp.width = fw; lp.height = fh; sv.layoutParams = lp }
+        }
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 size = w to h
@@ -138,6 +174,8 @@ object Desk {
         )
         return runCatching {
             val wm = wctx.getSystemService(WindowManager::class.java)
+            profile = settings
+            this.service = service
             wm.addView(frame, lp); view = sv; root = frame
             // Phone mode stays usable at its normal scale; touchpad is an explicit choice.
             // The cursor in a small window of its own above the desk (the desk's picture would cover a view in its window).
@@ -149,8 +187,9 @@ object Desk {
             cursorView = arrow
             // The system's pointer images at the desk's density.
             lock = DeskLock(wctx)
-            this.service = service
-            pointer = DeskPointer(arrow, wctx.createConfigurationContext(android.content.res.Configuration().apply { densityDpi = DPI }))
+            pointer = DeskPointer(arrow, wctx.createConfigurationContext(android.content.res.Configuration().apply { densityDpi = DPI * settings.pointer / 100 })) { x, y ->
+                (sv.left + x * sv.width / w) to (sv.top + y * sv.height / h)
+            }
             monitorId = monitor.displayId
             // An animated own background whose video isn't made yet (it takes a few seconds): make it, then show it.
             if (wallpaper(service) && DeskBackground.hasOwn(service) && DeskBackground.video(service) == null) Thread {
@@ -165,29 +204,36 @@ object Desk {
 
     private fun withHelper(block: () -> Unit) {
         if (helper != null) return block()
+        helper = ownHelper()
+        if (helper != null) { localHelper = true; block(); return }
+        localHelper = false
         pending = block
         runCatching { Shizuku.bindUserService(args, connection) }.onFailure { Log.w(TAG, "couldn't start the desk helper", it) }
     }
 
     private fun make(ctx: Context, surface: Surface, w: Int, h: Int, open: String?) {
         // Before the display exists, so it starts with it.
-        useOurWallpaper(ctx, w, h)
-        val id = runCatching { helper?.create(surface, w, h, DPI) }.getOrNull() ?: -1
+        if (view != null) useOurWallpaper(ctx, w, h)
+        val settings = profile ?: DeskPreferences(ctx, null)
+        val id = runCatching { helper?.create(surface, w, h, DPI * settings.scale / 100, settings.floating, settings.adaptAll) }.getOrNull() ?: -1
         displayId = id
         layouts = if (id >= 0) DeskLayout(w, (h - TASKBAR_HEIGHT).coerceAtLeast(1)) else null
         Log.i(TAG, "desk display $id (${w}x$h)")
+        if (id < 0) {
+            main.post { if (displayId < 0 && running) stop() }
+            return
+        }
         if (id >= 0) {
             val ok = runCatching { helper?.startMouse(id, w, h, cursorListener) }.getOrNull() == true
             Log.i(TAG, if (ok) "watching for a desktop mouse" else "mouse watcher unavailable")
             taskbar?.stop()
             taskbar = DeskTaskbar(ctx, id).also { it.start() }
-            main.post {
-                PhoneModeActivity.open(ctx)
-            }
+            if (view != null) main.post { if (displayId == id) PhoneModeActivity.open(ctx) }
+            if (settings.autoBlackout) main.postDelayed({ if (displayId == id && !locked) restCover() }, 5_000)
             // Gaming mode on plug-in: the game app once the desktop has settled.
             if (DeskGame.auto(ctx) && DeskGame.app(ctx) != null) main.postDelayed({ if (displayId == id) Log.i(TAG, DeskGame.play(ctx)) }, 3_000)
         }
-        if (id < 0 || open == null) return
+        if (open == null) return
         Thread {
             val out = ShizukuShell.output("sh", "-c",
                 "am start --display $id -f 0x18000000 \$(cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $open | tail -1) 2>&1")
@@ -209,6 +255,7 @@ object Desk {
         // Read by the helper: apps aren't told which live wallpaper is set.
         val now = runCatching { helper?.wallpaper(MAIN_HOME) }.getOrNull() ?: return
         val saved = prefs.getString("previous_wallpaper", null)
+        if (now == IMAGE_WALLPAPER && (saved == null || saved == IMAGE_WALLPAPER)) return
         if (saved == null) prefs.edit().putString("previous_wallpaper", now).apply() // else a crash left ours: keep the saved one
         // Animated: the wallpaper is the key colour the compositor swaps for the video.
         val picture = if (compositor?.animated == true) android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
@@ -219,6 +266,65 @@ object Desk {
     }
 
     private var compositor: DeskCompositor? = null
+    @Volatile private var frames: DeskFrames? = null
+    private var lan: DeskLan? = null
+    private val sharingInfo = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String>?>(null)
+    internal val sharing: kotlinx.coroutines.flow.StateFlow<Pair<String, String>?> = sharingInfo
+
+    internal fun share(ctx: AccessibilityService): String? {
+        if (lan != null) return null
+        if (!available()) return "Khởi động dịch vụ OpenCover trước."
+        val settings = profile ?: DeskPreferences(ctx, null)
+        val wired = view
+        val (w, h) = if (wired != null) size else settings.dimensions(1280, 720)
+        if (w < 2 || h < 2) return "Desk đang khởi động."
+        val keyguard = ctx.getSystemService(android.app.KeyguardManager::class.java)
+        return runCatching {
+            val target = DeskFrames(w, h, wired)
+            val network = try {
+                DeskLan(ctx, { target.jpeg.takeIf { !locked && !keyguard.isKeyguardLocked } },
+                    { displayId >= 0 && !locked && !keyguard.isKeyguardLocked }, ::browserInput)
+            } catch (failure: Exception) {
+                target.close()
+                throw failure
+            }
+            frames = target
+            lan = network
+            sharingInfo.value = network.address to network.pin
+            if (wired == null) {
+                service = ctx
+                profile = settings
+                size = w to h
+                withHelper { make(ctx, requireNotNull(target.surface), w, h, null) }
+                ctx.let { (it as? dev.opencover.watcher.CoverAccessibility)?.refreshScope() }
+            }
+            null
+        }.getOrElse { e -> Log.w(TAG, "couldn't start LAN sharing", e); e.message ?: "Không phát được Desk." }
+    }
+
+    internal fun endSharing() {
+        if (view == null && frames != null) stop() else stopSharing()
+    }
+
+    private fun stopSharing() {
+        runCatching { lan?.close() }; lan = null
+        runCatching { helper?.browserPointer(0f, 0f, 0, 0f) }
+        frames?.close(); frames = null
+        sharingInfo.value = null
+    }
+
+    private fun browserInput(body: String) {
+        if (body.startsWith("k ")) { runCatching { helper?.browserKey(body.substring(2)) }; return }
+        val parts = body.split(' ')
+        if (parts.size != 5 || parts[0] != "p") return
+        val x = parts[1].toFloatOrNull() ?: return
+        val y = parts[2].toFloatOrNull() ?: return
+        val buttons = parts[3].toIntOrNull() ?: return
+        val wheel = parts[4].toFloatOrNull() ?: return
+        runCatching { helper?.browserPointer(x, y, buttons, wheel) }
+    }
+
+    internal fun keyboardKey(key: String) { runCatching { helper?.browserKey(key) } }
 
     /** The animated background's video and the part of it shown (fractions), or null for a still one. */
     private fun deskVideo(ctx: Context, w: Int, h: Int): Pair<java.io.File, android.graphics.RectF>? {
@@ -295,28 +401,34 @@ object Desk {
     private const val IMAGE_WALLPAPER = "com.android.systemui/com.android.systemui.wallpapers.ImageWallpaper"
 
     fun stop() {
-        val v = view ?: return
+        val v = view
+        val ctx = v?.context ?: service ?: return
+        closePrompt?.dismiss(); closePrompt = null
+        stopSharing()
         PhoneModeActivity.current?.finish()
-        restoreWallpaper(v.context)
+        restoreWallpaper(ctx)
         DeskGame.leave(background = false)
         taskbar?.stop(); taskbar = null
         dim?.stop(); dim = null
         lock?.hide(); lock = null; locked = false; background = null; service = null
         runCatching { helper?.release() }
-        runCatching { v.context.getSystemService(WindowManager::class.java).removeView(root ?: v) }
+        if (v != null) runCatching { ctx.getSystemService(WindowManager::class.java).removeView(root ?: v) }
         cursorView?.let { c -> runCatching { c.context.getSystemService(WindowManager::class.java).removeView(c) } }
         root = null; cursorView = null; pointer = null
         view = null
         displayId = -1
         layouts = null
+        profile = null
+        synchronized(observed) { observed.clear() }
         monitorId = -1
-        runCatching { Shizuku.unbindUserService(args, connection, true) }
+        if (!localHelper) runCatching { Shizuku.unbindUserService(args, connection, true) }
         helper = null; pending = null
+        localHelper = false
         dev.opencover.watcher.CoverAccessibility.instance?.refreshScope()
     }
 
     private var lock: DeskLock? = null
-    private var locked = false
+    @Volatile private var locked = false
 
     /** The phone locked or unlocked (the taskbar's poll): the lock screen covers the monitor, the desk takes no input. */
     fun lockChanged(now: Boolean) {
@@ -370,7 +482,30 @@ object Desk {
         pointer?.windows = windows
         layouts?.let { layout ->
             layout.retain(windows.map { it.task }.toSet())
-            windows.forEach { layout.observe(it.task, it.layoutBounds()) }
+            val settings = profile ?: return
+            synchronized(observed) {
+                observed.retainAll(windows.map { it.task }.toSet())
+                windows.filter { it.visible && !it.starting && !it.bounds.isEmpty }.forEach { window ->
+                    val bounds = window.layoutBounds()
+                    val first = observed.add(window.task)
+                    val saved = if (first && settings.floating) layout.decode(settings.bounds(window.pkg)) else null
+                    if (first && (settings.adaptAll || window.pkg in settings.adaptedApps))
+                        runCatching { helper?.adaptWindow(window.task, displayId) }
+                    if (saved != null && saved != bounds && windows.none { it.task != window.task && it.pkg == window.pkg }) {
+                        if (runCatching { helper?.resizeTask(window.task, displayId, saved.left, saved.top, saved.right, saved.bottom) }.getOrNull() == true) {
+                            layout.observe(window.task, saved)
+                            return@forEach
+                        }
+                    }
+                    if (settings.floating && !layout.isMaximized(bounds)) {
+                        val fitted = layout.fit(bounds)
+                        if (fitted != bounds && window.bounds.width() > 1 && window.bounds.height() > 1)
+                            runCatching { helper?.resizeTask(window.task, displayId, fitted.left, fitted.top, fitted.right, fitted.bottom) }
+                        layout.observe(window.task, fitted)
+                        settings.saveBounds(window.pkg, layout.encode(fitted))
+                    }
+                }
+            }
         }
     }
 
@@ -396,6 +531,22 @@ object Desk {
 
     fun show(task: Int) { runCatching { helper?.showTask(task, displayId) } }
     fun close(task: Int) { runCatching { helper?.closeTask(task) } }
+
+    private var closePrompt: android.app.AlertDialog? = null
+    internal fun confirmClose(task: Int, after: () -> Unit = {}) {
+        if (locked) return
+        val ctx = deskContext() ?: return
+        closePrompt?.dismiss()
+        runCatching {
+            val prompt = android.app.AlertDialog.Builder(ctx)
+                .setTitle("Đóng cửa sổ?").setMessage("Hãy lưu công việc đang làm trước khi đóng ứng dụng.")
+                .setNegativeButton("Hủy", null).setPositiveButton("Đóng") { _, _ -> close(task); after() }.create()
+            prompt.window?.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+            prompt.setOnDismissListener { if (closePrompt === prompt) closePrompt = null }
+            prompt.show()
+            closePrompt = prompt
+        }.onFailure { Log.w(TAG, "couldn't ask before closing a window", it) }
+    }
 
     private fun Window.layoutBounds() = DeskLayout.Bounds(bounds.left, bounds.top, bounds.right, bounds.bottom)
     internal fun isMaximized(window: Window) = layouts?.isMaximized(window.layoutBounds()) == true
@@ -440,6 +591,11 @@ object Desk {
     fun onClick(service: Context, event: android.view.accessibility.AccessibilityEvent) {
         if (displayId < 0 || event.displayId != displayId || event.packageName != "com.sec.android.app.launcher") return
         if (event.contentDescription?.toString() != "Recents") return
+        openRecents(service)
+    }
+
+    internal fun openRecents(service: Context) {
+        if (displayId < 0 || locked) return
         // Apps' windows on the desk are freeform and always on top, so Recents is a freeform window too, over the whole desk.
         val size = service.getSystemService(DisplayManager::class.java).getDisplay(displayId)?.mode ?: return
         val options = android.app.ActivityOptions.makeBasic().setLaunchDisplayId(displayId)

@@ -9,7 +9,7 @@ interface IDesk {
     void destroy() = 16777114;
 
     /** A trusted display drawing into [surface]; returns its id, or -1. */
-    int create(in Surface surface, int width, int height, int dpi) = 1;
+    int create(in Surface surface, int width, int height, int dpi, boolean floating, boolean adaptAll) = 1;
 
     /** Releases the display. */
     void release() = 2;
@@ -49,4 +49,7 @@ interface IDesk {
     boolean resizeTask(int taskId, int displayId, int left, int top, int right, int bottom) = 15;
     /** Minimizes a task without closing it; refuses tasks outside the current desktop. */
     boolean minimizeTask(int taskId, int displayId) = 16;
+    oneway void browserPointer(float x, float y, int buttons, float scroll) = 17;
+    oneway void browserKey(String key) = 18;
+    boolean adaptWindow(int taskId, int displayId) = 19;
 }
